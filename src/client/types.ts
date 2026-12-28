@@ -1,0 +1,126 @@
+export interface ModelRef {
+  provider: string
+  model: string
+  reasoningEffort?: string
+}
+
+export interface ModelInfo {
+  provider: string
+  providerName: string
+  id: string
+  name: string
+  description?: string
+  contextWindow?: number
+  defaultMaxTokens?: number
+  defaultEffort?: string
+  efforts: { id: string; name: string; description?: string }[]
+}
+
+export interface ModelGroup {
+  id: string
+  name: string
+  models: ModelInfo[]
+}
+
+export interface Group {
+  id: string
+  title: string
+}
+
+export interface Member {
+  id: string
+  name: string
+  dispatchName?: string
+  groupId: string
+  role: string
+  deliverables: string
+  boundaries: string
+  models: ModelRef[]
+}
+
+export interface Preset {
+  schemaVersion?: number
+  id: string
+  name: string
+  description: string
+  groups: Group[]
+  members: Member[]
+  rootFallback: ModelRef[]
+  prompt: string
+  promptMode: 'auto' | 'manual'
+  revision: number
+  createdAt?: number
+  updatedAt?: number
+}
+
+export interface NodeView {
+  nodeKey: string
+  name: string
+  dispatchName?: string
+  currentModel: ModelRef | null
+  primaryModel: ModelRef | null
+  pinnedModel: ModelRef | null
+  fallbackIndex: number
+  status: 'primary' | 'fallback' | 'pinned'
+  running: boolean
+  agentId: string | null
+  canRestore: boolean
+  spawned?: boolean
+  inherited?: boolean
+}
+
+export interface RuntimeView {
+  presetId: string
+  revision: number
+  busy: boolean
+  root: NodeView
+  members: Record<string, NodeView>
+  updatedAt: number
+  lastError: string | null
+}
+
+export interface SessionInfo {
+  busy: boolean
+  rootModel: ModelRef | null
+  hasAgent?: boolean
+}
+
+export interface StateResponse {
+  ok: boolean
+  sessionId: string
+  presets?: Preset[]
+  active?: any | null
+  runtime?: RuntimeView | null
+  session?: SessionInfo
+  error?: string
+  code?: string
+}
+
+export interface LiveInfo {
+  runtime: RuntimeView | null
+  session: SessionInfo | null
+}
+
+export type SelectedNode =
+  | { kind: 'root' }
+  | { kind: 'group'; id: string }
+  | { kind: 'member'; id: string }
+  | null
+
+export interface EditorState {
+  baseline: Preset
+  draft: Preset
+  isNew: boolean
+  tab: 'map' | 'prompt'
+  selected: SelectedNode
+  dirty: boolean
+  focusName?: boolean
+}
+
+export interface Intent {
+  id: string
+  view: 'home' | 'draft' | 'preset'
+  draft?: Preset
+  presetId?: string
+  createdAt?: number
+}

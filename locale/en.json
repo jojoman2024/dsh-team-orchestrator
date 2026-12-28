@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Team orchestration",
+    "description": "Design native DSH Agent Teams in a right-sidebar mind map: assign responsibilities, model priority chains and automatic failover, save global team presets and generate team prompts. Use /team-new to create and /team-use to activate. See the plugin details for the full protocol."
+  }
+}
