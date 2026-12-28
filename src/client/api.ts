@@ -1,4 +1,4 @@
-import type { Preset } from './types'
+import type { Preset, PresetChoice } from './types'
 
 export const PKG = 'dsh-team-orchestrator'
 export const BASE = `/plugins/${PKG}`
@@ -54,6 +54,35 @@ export function getModels(refresh = false): Promise<any> {
 
 export function getInbox(sessionId: string): Promise<any> {
   return apiGet(`/inbox?sessionId=${encodeURIComponent(sessionId)}`)
+}
+
+/**
+ * List the preset library for the `/team-use` command picker. A distinct
+ * lightweight endpoint keeps prompt bodies out of the dropdown fetch.
+ */
+export async function getPresetChoices(
+  sessionId: string,
+  signal?: AbortSignal,
+): Promise<{ presets: PresetChoice[]; activePresetId: string | null }> {
+  const response = await fetch(`${BASE}/presets?sessionId=${encodeURIComponent(sessionId)}`, {
+    credentials: 'same-origin',
+    cache: 'no-store',
+    signal,
+  })
+  let data: any = null
+  try {
+    data = await response.json()
+  } catch {
+    data = null
+  }
+  if (!response.ok || !data || data.ok !== true) {
+    const detail = typeof data?.error === 'string' && data.error.length > 0 ? data.error : `HTTP ${response.status}`
+    throw new Error(`无法读取团队预设库：${detail}`)
+  }
+  return {
+    presets: Array.isArray(data.presets) ? data.presets : [],
+    activePresetId: typeof data.activePresetId === 'string' ? data.activePresetId : null,
+  }
 }
 
 export function ackIntent(sessionId: string, requestId: string): Promise<any> {

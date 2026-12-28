@@ -47,13 +47,16 @@
 
 助手会先读取协议并与你确认团队目标、成员职责与分组；**在你明确确认之前不会打开编排面板**。确认后助手调用 `team_orchestrator` 工具的 `open_draft`，右侧栏自动打开草稿，可继续调整并保存。
 
-### 2. 使用团队：`/team-use <团队名称> [任务]`
+### 2. 使用团队：`/team-use` 选预设 + 可选任务
 
 ```
-/team-use 全栈交付团队
+/team-use
 /team-use 全栈交付团队 修复登录接口的空指针问题
 ```
 
+- **弹窗选预设**：输入 `/team-use` 后按回车（或从 `/` 命令菜单点击「team-use」这一行），会弹出原生预设选择面板。面板实时列出预设库中的团队（名称 + 描述/成员数，当前生效项带「使用中」徽标），支持搜索与 `↑/↓/Enter/Tab/Esc`。点击某个预设后，它只把 `/team-use <预设名> ` 填回输入框，**不会立即执行**；接着输入任务再回车即可。不填任务直接回车则仅启用该团队。
+- 预设库为空时面板提示用 `/team-new` 新建；列表读取失败时由 DSH 弹窗自带错误态与重试入口处理。
+- **手打兼容**：仍然可以直接输入 `/team-use <团队名称> [任务]`（或预设 id）执行命令；命令名后一旦跟了参数，DSH 会按输入参数模式直接交给宿主命令，不经过弹窗。这一点与 `/memj-get-handoff-project` 一致。
 - 绑定当前会话、开启原生 Team 模式、注入隐藏团队提示词。
 - 附带任务会作为下一条用户消息交给主控立即执行。
 - 任务运行中不能切换团队；请等任务结束后再切换（主控自己在本轮内调用 `apply_preset` 切换时，要求没有上一团队的成员在运行）。
@@ -131,18 +134,20 @@ lib/
   fallback.js          容量失败分类、错误归一化、链去重、成员策略
   catalog.js           可用模型/思考强度清单（ctx.llm）与校验
   controller.js        会话运行时：成员路由、兜底、请求边界复位、手动固定/恢复、运行视图
+  tool-input.js        工具动作参数归一化（args 对象 / 字符串化 / 平铺参数）
   client.js            构建后的右侧栏客户端 bundle（由 src/client 构建）
 src/client/            右栏界面源码：App、MindMap、Inspector、ModelPicker、store、types、styles
+                       index.tsx 同时注册 `/team-use` 的 popupSelect 预设选择装饰
 docs/PROTOCOL.md       模型侧完整协议（team_orchestrator 工具 action=help 返回全文）
 locale/zh.json, en.json  插件列表中的名称与简介
 cordis.patch.yml       宿主 entry 插入声明
 icon.svg               插件图标
-tests/                 node:test 纯逻辑测试（model、prompt-sync、fallback）
+tests/                 node:test 纯逻辑测试（model、prompt-sync、fallback、tool-input）
 research/              开发期间对 DSH 0.4.0-rc.1 源码/运行时的调研笔记（不进入 npm 包）
 ```
 
 宿主 HTTP 路由（同源、受 DSH 认证保护，均由右栏客户端调用）：
-`GET /plugins/dsh-team-orchestrator/{models,state,inbox}`；`POST /plugins/dsh-team-orchestrator/{save,prompt/generate,duplicate,delete,apply,override,ui/ack}`。
+`GET /plugins/dsh-team-orchestrator/{models,presets,state,inbox}`；`POST /plugins/dsh-team-orchestrator/{save,prompt/generate,duplicate,delete,apply,override,ui/ack}`。
 
 ## 构建与测试
 
@@ -154,15 +159,16 @@ cd D:\dsh_workplace\2026-08-21\dsh-team-orchestrator
 node tests/run.mjs
 ```
 
-- `node tests/run.mjs`：纯逻辑测试 22 项（model 10 + prompt-sync 6 + fallback 6）。
+- `node tests/run.mjs`：纯逻辑测试 26 项（model 10 + prompt-sync 6 + fallback 6 + tool-input 4）。
 - 工作区 `.ui-test-tools/` 另有开发期验证脚本（不随插件分发）：
-  - `host-test.mjs`：用真实 `index.js` + 模拟 DSH 服务与原生事件（`subagent/start`、`agent/error`、`agent/inbox/claimed`、`agent/inbox/discarded`、`session/event`）的宿主集成测试，60 项断言，覆盖保存/合并、应用/Team 模式、独立与继承成员路由、主控与成员兜底、固定/恢复、耗尽、取消回滚、切换团队、下一请求复位、空闲阻断、意图队列与确认。
-  - `test-ui.mjs`：用 Playwright + React 挂载真实 `lib/client.js`、模拟右栏服务与宿主接口的浏览器冒烟测试，覆盖首页、脑图、成员编辑、模型选择、提示词差异确认、应用与重新应用、自动打开草稿；通过时无页面/控制台错误。截图见 `.ui-test-tools/screenshots/`。
+  - `host-test.mjs`：用真实 `index.js` + 模拟 DSH 服务与原生事件（`subagent/start`、`agent/error`、`agent/inbox/claimed`、`agent/inbox/discarded`、`session/event`）的宿主集成测试，73 项断言，覆盖保存/合并、应用/Team 模式、独立与继承成员路由、主控与成员兜底、固定/恢复、耗尽、取消回滚、切换团队、下一请求复位、空闲阻断、意图队列与确认，以及 `/presets` 列表与 `/team-use` 名称含空格/括号、`使用` 开头名称、id、无任务等解析场景。
+  - `test-ui.mjs`：用 Playwright + React 挂载真实 `lib/client.js`、模拟右栏服务、`commandUi`/`sessions`/`conversation` 与宿主接口的浏览器冒烟测试，覆盖首页、脑图、成员编辑、模型选择、提示词差异确认、应用与重新应用、自动打开草稿，以及 `/team-use` 的 popupSelect 装饰（选项来源、当前生效徽标、选中后写回 `/team-use <预设名> ` 草稿、空库与读取失败）；通过时无页面/控制台错误。截图见 `.ui-test-tools/screenshots/`。
 
 ### 验证状态（如实）
 
-- 已通过：纯逻辑测试 22/22；宿主集成 60/60（模拟 DSH 服务，非真实模型调用）；浏览器冒烟通过。
+- 已通过：纯逻辑测试 26/26；宿主集成 73/73（模拟 DSH 服务，非真实模型调用）；浏览器冒烟通过。
 - 已实测：插件在当前桌面 profile 中加载为 active；`team_orchestrator list_presets` 在真实会话可用；右栏 slot 类型已注册（`sidebar.right.pane.tab` 的 `dsh-team-orchestrator/panel`）。
+- `/team-use` 弹窗：客户端装饰的 `popupSelect` 规格、选项拉取与草稿回填在本地模拟的 `commandUi`/`sessions`/`conversation` 环境中验证通过；**原生弹窗在真实 DSH 页面中的实际交互（以及真实输入框 `setDraft` 的时序）需以页面实测为准**。
 - **未在真实模型额度耗尽场景下实测自动兜底**：DSH 0.4.0-rc.1 的可用模型未提供可控的配额失败注入，兜底逻辑基于对 DSH 源码的研究 + 模拟事件集成测试。首次真实触发前建议先用可牺牲的会话验证。
 - **未在本会话的真实 DSH 页面里完整目视交互过右栏面板**：当前桌面窗口正显示用户的另一活跃会话，浏览器/远程访问受限；界面验证来自本地挂载真实客户端 bundle 的模拟页面。请以实际点击体验为准；如有样式或交互问题，提供现象即可修正。
 

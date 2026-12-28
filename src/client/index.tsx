@@ -1,5 +1,5 @@
 import { App } from './App'
-import { ackIntent, getInbox } from './api'
+import { ackIntent, getInbox, getPresetChoices } from './api'
 import { clearIntent, setIntent, setLive, useStore } from './store'
 
 const PKG = 'dsh-team-orchestrator'
@@ -22,6 +22,14 @@ function Body(props: any) {
   // Subscribe here so the framework re-renders this tab for new store values.
   useStore()
   return <App sessionId={sessionId} />
+}
+
+function presetDetail(preset: any): string {
+  const description = String(preset?.description ?? '').replace(/\s+/g, ' ').trim()
+  const short = description.length > 72 ? `${description.slice(0, 71)}…` : description
+  const count = Number(preset?.memberCount)
+  const members = Number.isFinite(count) && count > 0 ? `${count} 名成员` : ''
+  return [short, members].filter(Boolean).join(' · ') || '（暂无说明）'
 }
 
 export const inject = ['slots']
@@ -100,5 +108,60 @@ export function apply(ctx: any) {
         document.removeEventListener('visibilitychange', onVisible)
       }
     }, 'team-orchestrator: auto-open poller')
+  })
+
+  // `/team-use` 的预设选择弹窗：复用 DSH 官方 popupSelect（搜索/键盘/加载/重试），
+  // 选中后只回填草稿，由用户继续补任务再回车执行——与 /memj-get-handoff-project 同款。
+  ctx.inject(['commandUi', 'sessions'], (scope: any) => {
+    const commandUi = scope.get('commandUi')
+    const sessions = scope.get('sessions')
+    if (!commandUi || typeof commandUi.decorate !== 'function') return
+    if (!sessions || typeof sessions.binding !== 'function') return
+
+    const decoration = {
+      name: 'team-use',
+      available: () => true,
+      ui: {
+        kind: 'popupSelect' as const,
+        searchLabels: () => ({
+          placeholder: '搜索团队预设…',
+          empty: '还没有团队预设。先用 /team-new 新建一个，保存后这里就会出现。',
+          noResults: '没有匹配的团队预设',
+        }),
+        options: async (session: any, signal: AbortSignal) => {
+          const sessionId = String(session?.sessionId ?? '')
+          const { presets, activePresetId } = await getPresetChoices(sessionId, signal)
+          return presets.map((preset) => {
+            const option: any = {
+              id: preset.id,
+              label: preset.name,
+              detail: presetDetail(preset),
+            }
+            if (preset.id === activePresetId) option.badge = '使用中'
+            return option
+          })
+        },
+        onSelect: async (option: any, session: any) => {
+          const sessionId = String(session?.sessionId ?? '')
+          const face = sessions.binding(sessionId)
+          if (!face?.ctx) return
+          const sctx = face.ctx
+          const conversation = sctx.get?.('conversation')
+          const name = String(option?.label ?? '').trim()
+          if (!name) return
+          const line = `/team-use ${name} `
+          // 延后一拍：DSH 在 onSelect 返回后才 consume 触发 token 并把焦点还给输入框；
+          // 这样写回的草稿不会被消费逻辑删掉（与 memj 的 get-handoff 弹窗一致）。
+          queueMicrotask(() => {
+            try {
+              conversation?.input?.for?.(sctx)?.setDraft?.(line)
+            } catch {
+              /* 会话已关闭 / 输入框不可用：静默降级为手打 */
+            }
+          })
+        },
+      },
+    }
+    scope.effect(() => commandUi.decorate(decoration), 'team-orchestrator: /team-use preset picker')
   })
 }

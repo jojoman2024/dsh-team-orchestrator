@@ -265,60 +265,78 @@ function resolvePresetInput(store, input) {
 
 /**
  * Parse `/team-use` input. Team names may be Chinese, contain spaces, or be
- * wrapped in 【】; the remainder is an optional task. Longest preset-name
- * prefix wins.
+ * wrapped in 【】; the remainder is an optional task. A preset id is accepted
+ * too (the picker writes the name so the user sees a readable command line).
+ * A full name/id prefix with a separator wins over bracket/word parsing, so
+ * names containing spaces or brackets still resolve correctly.
  */
 function parseUseInput(store, rawInput) {
   let text = String(rawInput ?? '').trim()
-  if (text.startsWith('使用')) text = text.slice(2).trim()
   const presets = store.listPresets()
-  const bracketed = text.match(/^[【\[](.+?)[】\]]\s*(.*)$/s)
-  let name = ''
-  let task = ''
-  if (bracketed) {
-    name = bracketed[1].trim().replace(/团队$/, '').trim()
-    task = bracketed[2].trim()
-    if (task.startsWith('团队')) task = task.slice(2).trim()
-  }
-  let preset = null
-  if (name.length > 0) {
-    const matches = presets.filter((candidate) => candidate.name === name || candidate.name === `${name}团队`)
-    if (matches.length > 1) throw new DomainError('AMBIGUOUS', `有多个同名团队「${name}」，请使用面板或完整名称。`)
-    if (matches.length === 0) throw new DomainError('NOT_FOUND', `找不到名为「${name}」的团队预设。可用团队：${presets.map((p) => p.name).join('、') || '（暂无）'}`)
-    preset = matches[0]
-  } else if (text.length > 0) {
-    const sorted = [...presets].sort((a, b) => b.name.length - a.name.length)
-    for (const candidate of sorted) {
-      if (text === candidate.name) {
-        preset = candidate
-        task = ''
-        break
-      }
-      if (text.startsWith(candidate.name)) {
-        const rest = text.slice(candidate.name.length)
-        if (rest.length === 0 || /^[\s,，:：、]/.test(rest)) {
-          preset = candidate
-          task = rest.trim()
-          break
-        }
-      }
-    }
-    if (!preset) {
-      const firstSpace = text.search(/\s/)
-      const first = firstSpace >= 0 ? text.slice(0, firstSpace) : text
-      const matches = presets.filter((candidate) => candidate.name === first)
-      if (matches.length === 1) {
-        preset = matches[0]
-        task = firstSpace >= 0 ? text.slice(firstSpace).trim() : ''
-      }
-    }
-    if (!preset) {
-      throw new DomainError('NOT_FOUND', `找不到团队预设。可用团队：${presets.map((p) => p.name).join('、') || '（暂无）'}。用法：/team-use <团队名称> [任务]`)
-    }
-  } else {
+  if (text.length === 0) {
     throw new DomainError('BAD_REQUEST', '请在 /team-use 后写团队名称，例如：/team-use 全栈交付团队')
   }
-  return { preset, task: task.trim() }
+  const available = () => presets.map((preset) => preset.name).join('、') || '（暂无）'
+
+  // Complete name or id as a prefix (longest first), followed by end or a
+  // separator before the optional task.
+  const direct = []
+  for (const preset of presets) {
+    direct.push({ token: preset.name, preset })
+    direct.push({ token: preset.id, preset })
+  }
+  direct.sort((a, b) => b.token.length - a.token.length)
+  const directMatch = (value) => {
+    for (const { token, preset } of direct) {
+      if (!token) continue
+      if (value === token) return { preset, task: '' }
+      if (value.startsWith(token)) {
+        const rest = value.slice(token.length)
+        if (/^[\s,，:：、]/.test(rest)) return { preset, task: rest.trim() }
+      }
+    }
+    return null
+  }
+
+  // The optional leading 「使用」 is stripped only when the raw text does not
+  // itself match a preset name/id prefix (a preset may genuinely be named
+  // 「使用说明…」).
+  if (text.startsWith('使用')) {
+    const asIs = directMatch(text)
+    if (asIs) return asIs
+    const stripped = text.slice(2).trim()
+    if (stripped.length === 0) {
+      throw new DomainError('BAD_REQUEST', '请在 /team-use 后写团队名称，例如：/team-use 全栈交付团队')
+    }
+    const strippedMatch = directMatch(stripped)
+    if (strippedMatch) return strippedMatch
+    text = stripped
+  }
+
+  // 1) Complete name or id prefix before the bracket/first-token fallbacks.
+  const directResult = directMatch(text)
+  if (directResult) return directResult
+
+  // 2) Bracket form 【团队名】任务 / [团队名]任务, also tolerating a
+  //    user-supplied 「团队」 suffix around a bare name.
+  const bracketed = text.match(/^[【\[](.+?)[】\]]\s*(.*)$/s)
+  if (bracketed) {
+    const name = bracketed[1].trim().replace(/团队$/, '').trim()
+    let task = bracketed[2].trim()
+    if (task.startsWith('团队')) task = task.slice(2).trim()
+    const matches = presets.filter((candidate) => candidate.name === name || candidate.name === `${name}团队`)
+    if (matches.length > 1) throw new DomainError('AMBIGUOUS', `有多个同名团队「${name}」，请使用面板或完整名称。`)
+    if (matches.length === 0) throw new DomainError('NOT_FOUND', `找不到名为「${name}」的团队预设。可用团队：${available()}`)
+    return { preset: matches[0], task }
+  }
+
+  // 3) Fallback: the first whitespace-delimited token is exactly a name or id.
+  const firstSpace = text.search(/\s/)
+  const first = firstSpace >= 0 ? text.slice(0, firstSpace) : text
+  const byToken = presets.find((candidate) => candidate.name === first || candidate.id === first)
+  if (byToken) return { preset: byToken, task: firstSpace >= 0 ? text.slice(firstSpace).trim() : '' }
+
+  throw new DomainError('NOT_FOUND', `找不到团队预设。可用团队：${available()}。用法：/team-use <团队名称> [任务]`)
 }
 
 /* ---------------------------- prompt sync model ------------------------ */
@@ -622,6 +640,25 @@ export function apply(ctx) {
       }
       return
     }
+    if (request.method === 'GET' && pathname.endsWith('/presets')) {
+      try {
+        const sessionId = url.searchParams.get('sessionId') ?? ''
+        const presets = store.listPresets().map((preset) => ({
+          id: preset.id,
+          name: preset.name,
+          description: preset.description,
+          memberCount: preset.members.length,
+          revision: preset.revision,
+          updatedAt: preset.updatedAt,
+        }))
+        const activePresetId = sessionId ? (store.getBinding(sessionId)?.presetId ?? null) : null
+        sendJson(response, 200, { ok: true, presets, activePresetId })
+      } catch (error) {
+        const payload = errorPayload(error)
+        sendJson(response, payload.status, payload.payload)
+      }
+      return
+    }
     if (request.method === 'GET' && pathname.endsWith('/state')) {
       const sessionId = url.searchParams.get('sessionId') ?? ''
       try {
@@ -830,7 +867,7 @@ export function apply(ctx) {
         handler: handle,
       }))
     }
-    for (const suffix of ['/models', '/state', '/inbox', '/ui/ack', '/save', '/prompt/generate', '/duplicate', '/delete', '/apply', '/override']) {
+    for (const suffix of ['/models', '/presets', '/state', '/inbox', '/ui/ack', '/save', '/prompt/generate', '/duplicate', '/delete', '/apply', '/override']) {
       route(suffix)
     }
     return () => {

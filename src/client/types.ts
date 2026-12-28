@@ -96,6 +96,16 @@ export interface StateResponse {
   code?: string
 }
 
+/** Compact preset metadata used by the `/team-use` preset picker. */
+export interface PresetChoice {
+  id: string
+  name: string
+  description: string
+  memberCount: number
+  revision?: number
+  updatedAt?: number
+}
+
 export interface LiveInfo {
   runtime: RuntimeView | null
   session: SessionInfo | null
