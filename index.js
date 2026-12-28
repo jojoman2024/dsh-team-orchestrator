@@ -25,6 +25,7 @@ import {
   generatePrompt,
   normalizePreset,
 } from './lib/model.js'
+import { extractToolInput } from './lib/tool-input.js'
 import {
   buildMergeMessages,
   parseMergeResult,
@@ -457,7 +458,12 @@ export function apply(ctx) {
 
   const tool = defineTool({
     name: TOOL_NAME,
-    description: '团队编排入口：要新建、编辑或使用团队预设时，先调用 action=help 读取 docs/PROTOCOL.md 完整协议；普通对话不要调用。',
+    description: [
+      '团队编排入口：要新建、编辑或使用团队预设时，先调用 action=help 读取 docs/PROTOCOL.md 完整协议；普通对话不要调用。',
+      '动作：help / list_presets / get_preset / open_home / open_draft / open_preset / apply_preset。',
+      '参数：help、list_presets、open_home 无需额外参数；get_preset、open_preset、apply_preset 需 preset_id 或 name；open_draft 需 draft 对象（name、groups:[{title}]、members:[{name,groupTitle,role,deliverables?,boundaries?,models?}]，至少 1 名成员；新建时 models 留空，交付物与边界默认留空）。',
+      '动作参数可放在 args 字段内（协议写法），也可直接平铺在工具参数中；新建团队必须先与用户确认方案再调用 open_draft，且不要代用户保存。',
+    ].join(' '),
     host: 'independent',
     parameters: {
       action: {
@@ -479,7 +485,7 @@ export function apply(ctx) {
     async execute(rawArgs, exec) {
       const args = rawArgs && typeof rawArgs === 'object' ? rawArgs : {}
       const action = String(args.action ?? '')
-      const input = args.args && typeof args.args === 'object' && !Array.isArray(args.args) ? args.args : {}
+      const input = extractToolInput(args)
       const agent = exec.agent
       const root = rootOfAgent(agent)
       if (action === 'help') return PROTOCOL_TEXT

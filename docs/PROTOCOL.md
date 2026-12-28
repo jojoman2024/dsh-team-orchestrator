@@ -37,6 +37,7 @@ team_orchestrator(action, args)
 
 - `action`: 下面的动作名之一。
 - `args`: 该动作需要的 JSON 对象；`help` 不需要参数。
+- 参数传递形态：标准写法是 `args` 内放一个动作参数对象（如 `{ "draft": {...} }`）；若宿主/桥接层把参数平铺到工具入参（直接给 `draft` / `preset_id` / `name`），或把 `args` 序列化成 JSON 字符串，插件同样接受——三种形态等价。
 
 ### `help`
 
