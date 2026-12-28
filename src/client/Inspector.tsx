@@ -46,10 +46,22 @@ function ChainEditor(props: ChainProps) {
       {chain.map((ref, index) => (
         <div className="dto-chain-item" key={`${modelKey(ref)}-${ref.reasoningEffort ?? ''}`}>
           <span className="dto-chain-index">{index + 1}</span>
-          <span className="dto-chain-label">
+          <button
+            type="button"
+            className="dto-chain-label dto-chain-pick"
+            title="点击重新选择这个模型"
+            aria-label={`${index === 0 ? '首选模型' : `第 ${index + 1} 优先级`}：${modelLabel(ref)}，点击重新选择模型`}
+            onClick={() => openModelPicker({
+              title: index === 0 ? '更换首选模型' : `更换第 ${index + 1} 优先级模型`,
+              // Keep the clicked entry selectable (so its thinking effort can
+              // be changed) and exclude only models used at other positions.
+              exclude: new Set(chain.filter((_, candidate) => candidate !== index).map(modelKey)),
+              onPick: (next) => onChange(chain.map((candidate, candidateIndex) => (candidateIndex === index ? next : candidate))),
+            })}
+          >
             {modelLabel(ref)}
-            <small>{index === 0 ? '首选模型' : `第 ${index + 1} 优先级`}{ref.reasoningEffort ? ` · 思考强度 ${ref.reasoningEffort}` : ' · 模型默认思考强度'}</small>
-          </span>
+            <small>{index === 0 ? '首选模型' : `第 ${index + 1} 优先级`}{ref.reasoningEffort ? ` · 思考强度 ${ref.reasoningEffort}` : ' · 模型默认思考强度'} · 点击更换</small>
+          </button>
           <span className="dto-chain-actions">
             <button type="button" className="dto-icon-btn" title="上移" disabled={index === 0} onClick={() => {
               const next = [...chain]
