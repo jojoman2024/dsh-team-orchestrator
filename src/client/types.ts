@@ -125,11 +125,13 @@ export interface EditorState {
   selected: SelectedNode
   dirty: boolean
   focusName?: boolean
+  /** `model-edit` = an unsaved /team-edit draft produced by the model. */
+  origin?: 'model-edit'
 }
 
 export interface Intent {
   id: string
-  view: 'home' | 'draft' | 'preset'
+  view: 'home' | 'draft' | 'preset' | 'edit-draft'
   draft?: Preset
   presetId?: string
   createdAt?: number

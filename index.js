@@ -15,6 +15,7 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { createHash } from 'node:crypto'
 import { createUserMessage } from '@deepseek-ai/dsh-llm'
 import { defineTool } from '@deepseek-ai/dsh-tools'
 import { TeamStore } from './lib/store.js'
@@ -23,6 +24,7 @@ import { TeamRuntime } from './lib/controller.js'
 import {
   PROMPT_MODE,
   ValidationError,
+  describePromptChanges,
   generatePrompt,
   normalizePreset,
 } from './lib/model.js'
@@ -52,15 +54,34 @@ const NOTICE_KIND = 'team-orchestrator'
 const PANEL_KIND = 'teamOrchestrator'
 const TOOL_NAME = 'team_orchestrator'
 const INTENT_TTL_MS = 120_000
+const EDIT_REQUEST_TTL_MS = 30 * 60_000
 
-const PROTOCOL_FILE = fileURLToPath(new URL('./docs/PROTOCOL.md', import.meta.url))
-const PROTOCOL_TEXT = (() => {
+const DOCS_DIR = fileURLToPath(new URL('./docs/', import.meta.url))
+const PROTOCOL_INDEX = (() => {
   try {
-    return fs.readFileSync(PROTOCOL_FILE, 'utf8')
+    return fs.readFileSync(path.join(DOCS_DIR, 'PROTOCOL.md'), 'utf8')
   } catch {
-    return '团队编排协议文档暂不可读，请检查插件安装是否完整（docs/PROTOCOL.md）。'
+    return '团队编排协议索引暂不可读，请检查插件安装是否完整（docs/PROTOCOL.md）。'
   }
 })()
+const PROTOCOL_TOPICS = {
+  create: { file: 'protocols/create.md', label: '新建团队', fallback: '新建团队协议暂不可读（docs/protocols/create.md）。' },
+  use: { file: 'protocols/use.md', label: '使用团队', fallback: '使用团队协议暂不可读（docs/protocols/use.md）。' },
+  modify: { file: 'protocols/modify.md', label: '修改团队预设', fallback: '修改团队预设协议暂不可读（docs/protocols/modify.md）。' },
+}
+function readProtocolTopic(topic) {
+  const entry = PROTOCOL_TOPICS[topic]
+  if (!entry) return null
+  try {
+    return fs.readFileSync(path.join(DOCS_DIR, entry.file), 'utf8')
+  } catch {
+    return entry.fallback
+  }
+}
+
+function promptSha256(prompt) {
+  return createHash('sha256').update(String(prompt ?? ''), 'utf8').digest('hex')
+}
 
 /* ------------------------------ utilities ------------------------------ */
 
@@ -127,6 +148,7 @@ function errorPayload(error) {
       : 500
   const payload = { ok: false, code, error: errorText(error) }
   if (error?.currentRevision !== undefined) payload.currentRevision = error.currentRevision
+  if (error?.currentPromptSha256 !== undefined) payload.currentPromptSha256 = error.currentPromptSha256
   if (error?.reason !== undefined) payload.reason = error.reason
   if (error?.changes !== undefined) payload.changes = error.changes
   if (error?.canRegenerate !== undefined) payload.canRegenerate = error.canRegenerate
@@ -265,17 +287,20 @@ function resolvePresetInput(store, input) {
 }
 
 /**
- * Parse `/team-use` input. Team names may be Chinese, contain spaces, or be
+ * Parse `/team-use` or `/team-edit` input. Team names may be Chinese, contain spaces, or be
  * wrapped in 【】; the remainder is an optional task. A preset id is accepted
  * too (the picker writes the name so the user sees a readable command line).
  * A full name/id prefix with a separator wins over bracket/word parsing, so
  * names containing spaces or brackets still resolve correctly.
  */
-function parseUseInput(store, rawInput) {
+function parseUseInput(store, rawInput, options = {}) {
+  const command = options.command ?? '/team-use'
+  const usage = options.usage ?? '/team-use <团队名称> [任务]'
+  const example = options.example ?? '/team-use 全栈交付团队'
   let text = String(rawInput ?? '').trim()
   const presets = store.listPresets()
   if (text.length === 0) {
-    throw new DomainError('BAD_REQUEST', '请在 /team-use 后写团队名称，例如：/team-use 全栈交付团队')
+    throw new DomainError('BAD_REQUEST', `请在 ${command} 后写团队名称，例如：${example}`)
   }
   const available = () => presets.map((preset) => preset.name).join('、') || '（暂无）'
 
@@ -307,7 +332,7 @@ function parseUseInput(store, rawInput) {
     if (asIs) return asIs
     const stripped = text.slice(2).trim()
     if (stripped.length === 0) {
-      throw new DomainError('BAD_REQUEST', '请在 /team-use 后写团队名称，例如：/team-use 全栈交付团队')
+      throw new DomainError('BAD_REQUEST', `请在 ${command} 后写团队名称，例如：${example}`)
     }
     const strippedMatch = directMatch(stripped)
     if (strippedMatch) return strippedMatch
@@ -337,7 +362,7 @@ function parseUseInput(store, rawInput) {
   const byToken = presets.find((candidate) => candidate.name === first || candidate.id === first)
   if (byToken) return { preset: byToken, task: firstSpace >= 0 ? text.slice(firstSpace).trim() : '' }
 
-  throw new DomainError('NOT_FOUND', `找不到团队预设。可用团队：${available()}。用法：/team-use <团队名称> [任务]`)
+  throw new DomainError('NOT_FOUND', `找不到团队预设。可用团队：${available()}。用法：${usage}`)
 }
 
 /* ---------------------------- prompt sync model ------------------------ */
@@ -380,8 +405,23 @@ export function apply(ctx) {
   const catalog = new ModelCatalog(ctx)
   const runtime = new TeamRuntime({ ctx, store, catalog })
   const pending = new Map() // sessionId -> Map<intentId, {id, createdAt, view, ...payload}>
+  // /team-edit -> the one pending modify request per session. The modify tool
+  // only opens a draft while a matching request is alive, and consumes it on
+  // success. This is the hard gate that keeps preset edits slash-command-only.
+  const editRequests = new Map() // sessionId -> {id, presetId, presetName, requirement, createdAt}
 
   let intentSeq = 0
+  let editSeq = 0
+
+  function editRequestFor(sessionId) {
+    const request = editRequests.get(sessionId)
+    if (!request) return null
+    if (Date.now() - request.createdAt > EDIT_REQUEST_TTL_MS) {
+      editRequests.delete(sessionId)
+      return null
+    }
+    return request
+  }
 
   function pruneIntents(sessionId) {
     const map = pending.get(sessionId)
@@ -464,7 +504,7 @@ export function apply(ctx) {
       '',
       `编排需求：${requirement}`,
       '',
-      '请先调用 team_orchestrator 工具，action=help，读取完整协议；然后按协议与用户确认团队目标、成员职责与分组。',
+      '请先调用 team_orchestrator 工具 action=help 读取索引，再按索引读取 topic="create" 的详细协议；然后按协议与用户确认团队目标、成员职责与分组。',
       '在用户明确确认方案之前，不要调用 open_draft，也不要直接打开面板。确认后再调用 open_draft。',
     ].join('\n')
     await Promise.resolve(agent.followup(createUserMessage({
@@ -473,27 +513,36 @@ export function apply(ctx) {
     })))
   }
 
+  async function sendTeamEditFollowup(agent, preset, requirement) {
+    const text = [
+      `用户通过 /team-edit 请求修改团队预设：「${preset.name}」（id: ${preset.id}）。`,
+      '',
+      `修改需求：${requirement}`,
+      '',
+      '请先调用 team_orchestrator 工具 action=help 读取索引；再调用 action=help, args={topic:"modify"} 读取修改协议。',
+      '按修改协议先读取当前预设与提示词，再按要求生成完整的新草稿并调用 open_modify_draft。不要直接改预设库或声称已经保存；工具只会打开右侧未保存草稿，由用户核对后手动保存。',
+    ].join('\n')
+    await Promise.resolve(agent.followup(createUserMessage({
+      content: [{ type: 'text', text }],
+      source: { kind: NOTICE_KIND, form: 'notice', summary: `修改团队预设：${preset.name}` },
+    })))
+  }
+
   /* ------------------------------ tool -------------------------------- */
 
   const tool = defineTool({
     name: TOOL_NAME,
-    description: [
-      '团队编排入口：要新建、编辑或使用团队预设时，先调用 action=help 读取 docs/PROTOCOL.md 完整协议；普通对话不要调用。',
-      '动作：help / list_presets / get_preset / open_home / open_draft / open_preset / apply_preset。',
-      '参数：help、list_presets、open_home 无需额外参数；get_preset、open_preset、apply_preset 需 preset_id 或 name；open_draft 需 draft 对象（name、groups:[{title}]、members:[{name,groupTitle,role,deliverables?,boundaries?,models?}]，至少 1 名成员；新建时 models 留空，交付物与边界默认留空）。',
-      '动作参数可放在 args 字段内（协议写法），也可直接平铺在工具参数中；新建团队必须先与用户确认方案再调用 open_draft，且不要代用户保存。',
-    ].join(' '),
+    description: '团队编排入口：仅当用户要求新建、使用或修改团队预设（含 /team-edit 请求）时调用；先 action=help 读取索引，再按索引读取对应详细协议。普通对话不要调用。',
     host: 'independent',
     parameters: {
       action: {
         type: 'string',
         required: true,
-        enum: ['help', 'list_presets', 'get_preset', 'open_home', 'open_draft', 'open_preset', 'apply_preset'],
-        description: '动作名；首次先调用 help。',
+        description: '动作名；先调用 help 读取索引。',
       },
       args: {
         type: 'json',
-        description: '动作参数对象；字段与取值见 help 返回的协议。',
+        description: '动作参数对象；按索引与对应详细协议填写。',
       },
     },
     output: {
@@ -507,12 +556,21 @@ export function apply(ctx) {
       const input = extractToolInput(args)
       const agent = exec.agent
       const root = rootOfAgent(agent)
-      if (action === 'help') return PROTOCOL_TEXT
+      if (action === 'help') {
+        const topic = typeof input.topic === 'string' ? input.topic.trim().toLowerCase() : ''
+        if (!topic) return PROTOCOL_INDEX
+        const text = readProtocolTopic(topic)
+        if (text === null) {
+          throw new DomainError('BAD_REQUEST', `未知协议主题「${topic}」。可用的 topic：create、use、modify；先调用 action=help 查看索引。`)
+        }
+        return text
+      }
       if (action === 'list_presets') {
         return JSON.stringify({ presets: store.listPresets().map(presetMeta) }, null, 2)
       }
       if (action === 'get_preset') {
-        return JSON.stringify({ preset: resolvePresetInput(store, input) }, null, 2)
+        const preset = resolvePresetInput(store, input)
+        return JSON.stringify({ preset, prompt_sha256: promptSha256(preset.prompt) }, null, 2)
       }
       if (!root) throw new Error('当前没有会话，无法打开团队面板')
       const sessionId = String(root.id)
@@ -534,6 +592,61 @@ export function apply(ctx) {
         const preset = resolvePresetInput(store, input)
         const result = await activatePresetForAgent(root, preset, { via: 'tool', signal: exec.signal, strictIdle: false })
         return `${describeActivation(result.binding)}\n如果用户这条消息同时给出了任务，请立即以该团队主控身份开始工作；如果只是要求启用团队，简短确认即可。`
+      }
+      if (action === 'open_modify_draft') {
+        const target = resolvePresetInput(store, {
+          preset_id: input.preset_id,
+          ...(input.name !== undefined ? { name: input.name } : {}),
+        })
+        const editRequest = editRequestFor(sessionId)
+        if (!editRequest) {
+          throw new DomainError('EDIT_NOT_REQUESTED', '当前会话没有待处理的修改请求。修改预设只能由用户先执行 /team-edit 触发；请让用户运行 /team-edit，选择预设并填写修改需求。')
+        }
+        if (editRequest.presetId !== target.id) {
+          throw new DomainError('EDIT_REQUEST_MISMATCH', `待处理的修改请求针对的是「${editRequest.presetName}」（${editRequest.presetId}），不是「${target.name}」（${target.id}）。请按用户通过 /team-edit 选择的预设修改，或让用户重新执行 /team-edit。`)
+        }
+        const current = store.getPreset(target.id)
+        if (!current) throw new DomainError('NOT_FOUND', '找不到这个团队预设')
+        const currentHash = promptSha256(current.prompt)
+        const baseRevision = Number(input.base_revision)
+        const suppliedHash = typeof input.prompt_sha256 === 'string' ? input.prompt_sha256.trim().toLowerCase() : ''
+        if (!Number.isSafeInteger(baseRevision) || baseRevision <= 0) {
+          throw new DomainError('BAD_REQUEST', 'open_modify_draft 需要 base_revision（正整数）；请先调用 get_preset 读取当前的 revision。')
+        }
+        if (!/^[0-9a-f]{64}$/.test(suppliedHash)) {
+          throw new DomainError('BAD_REQUEST', 'open_modify_draft 需要 prompt_sha256（64 位十六进制）；请先调用 get_preset 读取当前提示词的哈希。')
+        }
+        if (baseRevision !== current.revision || suppliedHash !== currentHash) {
+          throw new DomainError('STALE_PRESET', `预设「${current.name}」在你读取后已发生变化，或 base_revision / prompt_sha256 与当前值不一致。请重新调用 get_preset 读取最新的 preset、revision 与 prompt_sha256，再基于最新提示词修改。`, { currentRevision: current.revision, currentPromptSha256: currentHash })
+        }
+        const rawDraft = input.draft
+        if (!rawDraft || typeof rawDraft !== 'object' || Array.isArray(rawDraft)) {
+          throw new DomainError('BAD_REQUEST', 'open_modify_draft 需要 draft 对象（完整的新预设）')
+        }
+        if (typeof rawDraft.prompt !== 'string' || rawDraft.prompt.trim().length === 0) {
+          throw new DomainError('PROMPT_REQUIRED', '修改预设必须提交完整的新提示词（draft.prompt）。请先读取当前提示词，按需求在原文上增删/改写，不要留空让插件自动生成。')
+        }
+        // Keep identity/lineage from the stored preset; the model only supplies
+        // the new content of user-editable fields.
+        const normalized = normalizePreset({
+          ...rawDraft,
+          id: current.id,
+          revision: current.revision,
+          createdAt: current.createdAt,
+          updatedAt: current.updatedAt,
+        })
+        if (store.nameTaken(normalized.name, current.id)) {
+          throw new DomainError('DUPLICATE_NAME', `已存在名为「${normalized.name}」的团队预设，请换一个名称。`)
+        }
+        const configChanges = describePromptChanges(current, normalized)
+        const promptChanged = normalized.prompt !== current.prompt
+        if (configChanges.length > 0 && !promptChanged) {
+          throw new DomainError('PROMPT_UPDATE_REQUIRED', `编排已发生变化（${configChanges.length} 项），但提交的提示词与旧提示词完全相同。请先读取旧提示词，按修改需求同步增删/改写提示词后再提交。`, { changes: configChanges })
+        }
+        normalized.promptMode = promptChanged ? PROMPT_MODE.manual : current.promptMode
+        editRequests.delete(sessionId)
+        enqueueIntent(sessionId, { view: 'edit-draft', draft: normalized })
+        return `已将修改后的「${normalized.name}」作为未保存草稿打开到右侧栏（基于 revision ${current.revision}）。请告诉用户你改了哪些地方，并请其在面板核对后手动点击保存；你尚未保存任何改动。`
       }
       throw new Error(`未知动作：${action}。请先调用 action=help 查看协议。`)
     },
@@ -576,6 +689,40 @@ export function apply(ctx) {
           text += ' 下一条任务将按该团队执行。'
         }
         return { kind: 'success', text }
+      } catch (error) {
+        return { kind: 'error', text: errorText(error) }
+      }
+    },
+  }
+
+  const teamEditCommand = {
+    name: 'team-edit',
+    description: '修改已保存的团队预设：先选预设再写修改需求，助手会读取当前提示词生成修改草稿，在右侧栏由你核对保存。',
+    input: { hint: '<预设名> <修改需求>' },
+    handler: async ({ agent, rawInput }) => {
+      try {
+        const { preset, task } = parseUseInput(store, rawInput, {
+          command: '/team-edit',
+          usage: '/team-edit <预设名> <修改需求>',
+          example: '/team-edit 全栈交付团队 把后端开发的职责改为负责接口与数据库，并同步更新提示词',
+        })
+        const requirement = task.trim()
+        if (!requirement) {
+          return { kind: 'error', text: '请在预设名称后写修改需求，例如：/team-edit 全栈交付团队 增加一名前端开发并更新提示词' }
+        }
+        const root = rootOfAgent(agent)
+        if (!root) return { kind: 'error', text: '当前没有会话，无法修改团队预设' }
+        const sessionId = String(root.id)
+        editRequests.set(sessionId, {
+          id: `e-${Date.now().toString(36)}-${++editSeq}`,
+          sessionId,
+          presetId: preset.id,
+          presetName: preset.name,
+          requirement,
+          createdAt: Date.now(),
+        })
+        await sendTeamEditFollowup(root, preset, requirement)
+        return { kind: 'success', text: `已收到修改「${preset.name}」的需求。助手会读取当前提示词并生成修改草稿，在右侧栏打开供你核对保存；不会直接改库。` }
       } catch (error) {
         return { kind: 'error', text: errorText(error) }
       }
@@ -801,6 +948,7 @@ export function apply(ctx) {
     const disposers = []
     disposers.push(ctx.commands.register(teamNewCommand))
     disposers.push(ctx.commands.register(teamUseCommand))
+    disposers.push(ctx.commands.register(teamEditCommand))
     try {
       disposers.push(ctx.tools.register(tool))
     } catch (error) {

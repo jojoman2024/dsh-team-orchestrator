@@ -264,15 +264,21 @@ export function App({ sessionId }: { sessionId: string }) {
   const presets = data?.presets ?? []
   const activePreset = active ? presets.find((preset) => preset.id === active.presetId) ?? null : null
 
-  function openEditor(preset: Preset, isNew: boolean, focusName = false) {
+  function openEditor(
+    preset: Preset,
+    isNew: boolean,
+    focusName = false,
+    options: { dirty?: boolean; origin?: 'model-edit' } = {},
+  ) {
     setEditor({
       baseline: clone(preset),
       draft: clone(preset),
       isNew,
       tab: 'map',
       selected: null,
-      dirty: isNew,
+      dirty: options.dirty ?? isNew,
       focusName,
+      ...(options.origin ? { origin: options.origin } : {}),
     })
     setPromptSync(null)
     setPromptFailure(null)
@@ -303,6 +309,11 @@ export function App({ sessionId }: { sessionId: string }) {
     if (current.view === 'draft' && current.draft) {
       openEditor(current.draft, true, false)
       showToast('已打开团队草稿；调整并保存后才会进入团队库。')
+      return
+    }
+    if (current.view === 'edit-draft' && current.draft) {
+      openEditor(current.draft, false, false, { dirty: true, origin: 'model-edit' })
+      showToast('已打开模型修改后的团队草稿，核对后点击保存生效。')
       return
     }
     if (current.view === 'preset' && current.presetId) {
@@ -696,6 +707,11 @@ export function App({ sessionId }: { sessionId: string }) {
               <button type="button" role="tab" aria-selected={editor.tab === 'map'} className={`dto-tab${editor.tab === 'map' ? ' dto-tab-active' : ''}`} onClick={() => setTab('map')}>脑图编排</button>
               <button type="button" role="tab" aria-selected={editor.tab === 'prompt'} className={`dto-tab${editor.tab === 'prompt' ? ' dto-tab-active' : ''}`} onClick={() => setTab('prompt')}>团队提示词</button>
             </div>
+            {editor.origin === 'model-edit' && editor.dirty ? (
+              <div className="dto-notice">
+                这是模型按 /team-edit 生成的修改草稿，尚未保存。请核对后点击「保存」；未保存前预设库不会被改动。
+              </div>
+            ) : null}
             {samePresetActive && !activeMatchesEditor ? (
               <div className="dto-notice dto-notice-warn">
                 当前会话正在使用这个预设的旧快照（rev {active?.revision}）。这里的修改尚未应用；保存后系统会询问是否重新应用到当前会话。

@@ -20,8 +20,9 @@
   - 兜底链用尽时干净失败并在面板上报「兜底链已用尽」，不会无限重试。
 - **运行状态与手动控制**：右侧面板与编辑器节点显示当前模型 / 自动降级 / 已固定；可手动固定任意节点或恢复自动。手动操作只影响当前会话运行时，**不会改写预设**。固定期间该节点禁用自动兜底；直到释放、切换团队或会话关闭。
 - **提示词自动生成与安全同步**：预设变更后自动比对提示词相关字段；生成提示词不含模型名称/优先级。手改过的提示词在编排变更时采用「读取旧提示词 + 变更清单 → 只做相关增量改写 → 展示差异预览 → 确认后保存」；模型合并结果无法安全合并时停止并提示用户选择「手动修改」或「按新编排重新生成」；提供一键重置。仅修改节点模型不影响提示词。
+- **在会话里改预设（`/team-edit`）**：`/team-edit <预设名> <修改需求>` 把修改任务交给主控模型；模型先读取当前预设与提示词（`revision` + `prompt_sha256` 双校验），按需求改出完整新草稿后，只会作为**未保存草稿**在右侧栏打开，由你核对后手动点「保存」。工具不能直接改预设库；没有本会话的 `/team-edit` 待处理请求时，修改动作被硬门禁拒绝。
 - **交付/边界字段可选**：成员职责、交付物、边界都可留空，由主控在具体任务中补充。
-- **低空闲开销**：常驻上下文只有一个简短工具描述、两条斜杠命令与协议入口；实际团队提示词只在使用团队后作为运行上下文注入。
+- **低空闲开销**：常驻模型上下文只有一个简短的工具描述指针（无动作枚举、无参数契约），其余全部按需加载；协议按「索引 → 新建/使用/修改详细文档」三级拆分，读某个主题时不会带入另两个主题的说明；实际团队提示词只在使用团队后作为运行上下文注入。
 
 ## 安装
 
@@ -61,7 +62,25 @@
 - 附带任务会作为下一条用户消息交给主控立即执行。
 - 任务运行中不能切换团队；请等任务结束后再切换（主控自己在本轮内调用 `apply_preset` 切换时，要求没有上一团队的成员在运行）。
 
-### 3. 右侧栏面板
+### 3. 修改团队：`/team-edit` 选预设 + 写修改需求
+
+```
+/team-edit
+/team-edit 全栈交付团队 增加一名前端开发并更新提示词，其他成员职责不变
+```
+
+- **弹窗选预设**：输入 `/team-edit` 回车会弹出与 `/team-use` 相同的预设选择面板（可搜索，当前生效项带「使用中」徽标）。选中后只把 `/team-edit <预设名> ` 填回输入框，再补上修改需求并回车。
+- **手打**：也可以直接输入 `/team-edit <预设名> <修改需求>`。需求必填；找不到预设或没写需求会直接报错。
+- **模型怎么改**：宿主记录本会话的待处理修改请求（预设 + 需求，TTL 30 分钟，新请求覆盖旧请求），并唤醒主控模型。模型先读 `action=help` 索引和 `topic="modify"` 详细协议，再通过 `get_preset` 读取当前预设与 `prompt_sha256`，按需求改写成员/职责/分组/模型链/提示词等任何预设字段，最后调用 `open_modify_draft`。
+- **只开未保存草稿**：`open_modify_draft` 不会写入预设库；右侧栏打开「编辑团队」并标记「未保存」，顶部提示这是模型按 `/team-edit` 生成的修改草稿。你核对后手动点「保存」才生效；保存沿用现有版本号（revision）并发校验，保存前预设库保持不变。
+- **硬校验**：
+  - 门禁：只在本会话存在匹配的 `/team-edit` 请求时可用（`EDIT_NOT_REQUESTED` / `EDIT_REQUEST_MISMATCH`），成功后消费请求，失败保留可重试；
+  - 版本：提交的 `base_revision` 与 `prompt_sha256` 必须与库中当前值一致，否则 `STALE_PRESET` 并返回最新值；
+  - 提示词：`draft.prompt` 必须显式给出完整非空文本（`PROMPT_REQUIRED`），工具不自动重生成、不调 LLM；改了名称/定位/分组/成员/职责/顺序等提示词相关字段时，新提示词必须与旧提示词不同，否则 `PROMPT_UPDATE_REQUIRED`；仅改成员模型链/主控兜底链时允许提示词不变；
+  - 提示词改过则 `promptMode` 记为 `manual`，没改则保留原模式；名称不得与其他预设重复（`DUPLICATE_NAME`）。
+- **正在使用该预设的会话**：本轮不改动现有的保存后「重新应用到当前会话」行为（仍会提示重新应用）；是否让 `/team-edit` 的保存自动影响运行中的会话，留待后续单独讨论。
+
+### 4. 右侧栏面板
 
 - 主页：预设库（激活状态、成员数、更新时间）、新建、打开编辑器、应用到当前会话、复制、删除。
 - 编辑器：
@@ -71,9 +90,17 @@
   - 保存当前生效的预设时，若内容有变化会提示「重新应用到当前会话」；任务运行中会提示稍后再应用。
 - 侧栏活动会话行：显示主控与各成员当前模型、状态（首选/自动降级/已固定）、固定/恢复按钮；显示「兜底链已用尽」等运行错误。
 
-### 4. 模型侧工具（供主控调用）
+### 5. 模型侧工具（供主控调用）
 
-唯一的模型侧工具是 `team_orchestrator`，它只是入口；完整协议在 [`docs/PROTOCOL.md`](docs/PROTOCOL.md)，`action=help` 会返回全文。动作包括 `help`、`list_presets`、`get_preset`、`open_home`、`open_draft`、`open_preset`、`apply_preset`。普通对话不会触发它。
+唯一的模型侧工具是 `team_orchestrator`，工具 schema 里只留一句短指针、`action`（字符串，无枚举）与 `args`。完整协议按三级加载：
+
+1. **索引**：[`docs/PROTOCOL.md`](docs/PROTOCOL.md)。`action=help`（不带参数）返回索引，说明有哪些动作、按新建/使用/修改分类指向哪份详细协议。
+2. **详细协议**：`action=help` + `args: {"topic":"create"}` → [`docs/protocols/create.md`](docs/protocols/create.md)；`topic:"use"` → [`docs/protocols/use.md`](docs/protocols/use.md)；`topic:"modify"` → [`docs/protocols/modify.md`](docs/protocols/modify.md)。一次只返回对应主题，其它主题不会进入上下文。未知 `topic` 报错。
+   - 新建：`open_draft`、`open_home`；
+   - 使用：`list_presets`、`get_preset`（含 `prompt_sha256`）、`open_home`、`open_preset`、`apply_preset`；
+   - 修改：`get_preset`、`open_modify_draft`。
+
+普通对话不会触发它；参数仍兼容 `args` 对象、JSON 字符串化、平铺三种形态。
 
 ## 模型策略与兜底语义
 
@@ -138,7 +165,7 @@
 ## 架构与文件
 
 ```
-index.js               宿主入口：工具、/team-new、/team-use、团队提示词运行上下文、HTTP 路由、事件接线
+index.js               宿主入口：工具、/team-new、/team-use、/team-edit、团队提示词运行上下文、HTTP 路由、事件接线
 lib/
   model.js             预设校验/归一化、dispatchName、提示词生成、提示词相关差异、绑定快照
   store.js             全局状态 JSON、预设 CRUD、绑定
@@ -149,8 +176,9 @@ lib/
   tool-input.js        工具动作参数归一化（args 对象 / 字符串化 / 平铺参数）
   client.js            构建后的右侧栏客户端 bundle（由 src/client 构建）
 src/client/            右栏界面源码：App、MindMap、Inspector、ModelPicker、store、types、styles
-                       index.tsx 同时注册 `/team-use` 的 popupSelect 预设选择装饰
-docs/PROTOCOL.md       模型侧完整协议（team_orchestrator 工具 action=help 返回全文）
+                       index.tsx 同时注册 `/team-use` 与 `/team-edit` 的 popupSelect 预设选择装饰
+docs/PROTOCOL.md       模型侧协议索引（action=help 不带 topic 时返回）
+docs/protocols/        按主题拆分的详细协议：create.md（新建）、use.md（使用）、modify.md（修改）
 locale/zh.json, en.json  插件列表中的名称与简介
 cordis.patch.yml       宿主 entry 插入声明
 icon.svg               插件图标
@@ -173,14 +201,15 @@ node tests/run.mjs
 
 - `node tests/run.mjs`：纯逻辑测试 26 项（model 10 + prompt-sync 6 + fallback 6 + tool-input 4）。
 - 工作区 `.ui-test-tools/` 另有开发期验证脚本（不随插件分发）：
-  - `host-test.mjs`：用真实 `index.js` + 模拟 DSH 服务与原生事件（`subagent/start`、`agent/error`、`agent/inbox/claimed`、`agent/inbox/discarded`、`session/event`）的宿主集成测试，74 项断言，覆盖保存/合并、应用/Team 模式、独立与继承成员路由、主控与成员兜底、固定/恢复、耗尽、取消回滚、切换团队、下一请求复位、空闲阻断、意图队列与确认，`/presets` 列表与 `/team-use` 名称含空格/括号、`使用` 开头名称、id、无任务等解析场景，以及团队提示词走运行上下文（不注册 system-prompt section、主会话取当前快照、子代理为空）。
-  - `test-ui.mjs`：用 Playwright + React 挂载真实 `lib/client.js`、模拟右栏服务、`commandUi`/`sessions`/`conversation` 与宿主接口的浏览器冒烟测试，覆盖首页、脑图、成员编辑、模型选择、提示词差异确认、应用与重新应用、自动打开草稿，以及 `/team-use` 的 popupSelect 装饰（选项来源、当前生效徽标、选中后写回 `/team-use <预设名> ` 草稿、空库与读取失败）；通过时无页面/控制台错误。截图见 `.ui-test-tools/screenshots/`。
+  - `host-test.mjs`：用真实 `index.js` + 模拟 DSH 服务与原生事件（`subagent/start`、`agent/error`、`agent/inbox/claimed`、`agent/inbox/discarded`、`session/event`）的宿主集成测试，94 项断言，覆盖保存/合并、应用/Team 模式、独立与继承成员路由、主控与成员兜底、固定/恢复、耗尽、取消回滚、切换团队、下一请求复位、空闲阻断、意图队列与确认，`/presets` 列表与 `/team-use` 名称含空格/括号、`使用` 开头名称、id、无任务等解析场景，团队提示词走运行上下文（不注册 system-prompt section、主会话取当前快照、子代理为空），以及三级协议（help 索引、三个 topic 各自返回、未知 topic 拒绝、工具 schema 短指针）、`/team-edit` 门禁与校验（缺需求、无请求/预设不匹配拒绝、过期 revision/哈希拒绝、`PROMPT_REQUIRED`、配置变但提示词未变拒绝、仅模型链变更允许、合法修改只开草稿不落库、`/save` 后 revision 递增且 `promptMode` 为 manual）。
+  - `test-ui.mjs`：用 Playwright + React 挂载真实 `lib/client.js`、模拟右栏服务、`commandUi`/`sessions`/`conversation` 与宿主接口的浏览器冒烟测试，覆盖首页、脑图、成员编辑、模型选择、提示词差异确认、应用与重新应用、自动打开草稿，`/team-use` 与 `/team-edit` 的 popupSelect 装饰（选项来源、当前生效徽标、选中后写回 `/team-use <预设名> ` / `/team-edit <预设名> ` 草稿、空库与读取失败），以及模型修改草稿（自动打开编辑页、显示「未保存」与模型修改提示、保存按钮可用、保存前预设库不变、点击保存后更新并递增 revision）；通过时无页面/控制台错误。截图见 `.ui-test-tools/screenshots/`。
 
 ### 验证状态（如实）
 
-- 已通过：纯逻辑测试 26/26；宿主集成 74/74（模拟 DSH 服务，非真实模型调用）；浏览器冒烟通过。
+- 已通过：纯逻辑测试 26/26；宿主集成 94/94（模拟 DSH 服务，非真实模型调用）；浏览器冒烟通过（含 `/team-edit` 选择器与修改草稿保存流程）。
 - 已实测：插件在当前桌面 profile 中加载为 active；`team_orchestrator list_presets` 在真实会话可用；右栏 slot 类型已注册（`sidebar.right.pane.tab` 的 `dsh-team-orchestrator/panel`）。
-- `/team-use` 弹窗：客户端装饰的 `popupSelect` 规格、选项拉取与草稿回填在本地模拟的 `commandUi`/`sessions`/`conversation` 环境中验证通过；**原生弹窗在真实 DSH 页面中的实际交互（以及真实输入框 `setDraft` 的时序）需以页面实测为准**。
+- `/team-use` 与 `/team-edit` 弹窗：客户端装饰的 `popupSelect` 规格、选项拉取与草稿回填在本地模拟的 `commandUi`/`sessions`/`conversation` 环境中验证通过；**原生弹窗在真实 DSH 页面中的实际交互（以及真实输入框 `setDraft` 的时序）需以页面实测为准**。
+- **`/team-edit` 的真实端到端流程未在本会话的真实页面里实际点击验证**：命令解析、宿主 followup、门禁与校验、`/save` 落盘由宿主集成测试覆盖；右侧打开修改草稿与保存由挂载真实客户端 bundle 的浏览器冒烟覆盖；真实模型在一次 `/team-edit` 请求里调用 `open_modify_draft` 的完整链路建议首次在可牺牲的预设上试一次。
 - **未在真实模型额度耗尽场景下实测自动兜底**：DSH 0.4.0-rc.1 的可用模型未提供可控的配额失败注入，兜底逻辑基于对 DSH 源码的研究 + 模拟事件集成测试。首次真实触发前建议先用可牺牲的会话验证。
 - **未在本会话的真实 DSH 页面里完整目视交互过右栏面板**：当前桌面窗口正显示用户的另一活跃会话，浏览器/远程访问受限；界面验证来自本地挂载真实客户端 bundle 的模拟页面。请以实际点击体验为准；如有样式或交互问题，提供现象即可修正。
 

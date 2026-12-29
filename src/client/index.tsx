@@ -110,24 +110,20 @@ export function apply(ctx: any) {
     }, 'team-orchestrator: auto-open poller')
   })
 
-  // `/team-use` 的预设选择弹窗：复用 DSH 官方 popupSelect（搜索/键盘/加载/重试），
-  // 选中后只回填草稿，由用户继续补任务再回车执行——与 /memj-get-handoff-project 同款。
+  // `/team-use` 与 `/team-edit` 的预设选择弹窗：复用 DSH 官方 popupSelect（搜索/键盘/加载/重试），
+  // 选中后只回填草稿，由用户继续补任务/修改需求再回车执行——与 /memj-get-handoff-project 同款。
   ctx.inject(['commandUi', 'sessions'], (scope: any) => {
     const commandUi = scope.get('commandUi')
     const sessions = scope.get('sessions')
     if (!commandUi || typeof commandUi.decorate !== 'function') return
     if (!sessions || typeof sessions.binding !== 'function') return
 
-    const decoration = {
-      name: 'team-use',
+    const makePicker = (name: string, labels: { placeholder: string; empty: string; noResults: string }) => ({
+      name,
       available: () => true,
       ui: {
         kind: 'popupSelect' as const,
-        searchLabels: () => ({
-          placeholder: '搜索团队预设…',
-          empty: '还没有团队预设。先用 /team-new 新建一个，保存后这里就会出现。',
-          noResults: '没有匹配的团队预设',
-        }),
+        searchLabels: () => labels,
         options: async (session: any, signal: AbortSignal) => {
           const sessionId = String(session?.sessionId ?? '')
           const { presets, activePresetId } = await getPresetChoices(sessionId, signal)
@@ -147,9 +143,9 @@ export function apply(ctx: any) {
           if (!face?.ctx) return
           const sctx = face.ctx
           const conversation = sctx.get?.('conversation')
-          const name = String(option?.label ?? '').trim()
-          if (!name) return
-          const line = `/team-use ${name} `
+          const presetName = String(option?.label ?? '').trim()
+          if (!presetName) return
+          const line = `/${name} ${presetName} `
           // 延后一拍：DSH 在 onSelect 返回后才 consume 触发 token 并把焦点还给输入框；
           // 这样写回的草稿不会被消费逻辑删掉（与 memj 的 get-handoff 弹窗一致）。
           queueMicrotask(() => {
@@ -161,7 +157,21 @@ export function apply(ctx: any) {
           })
         },
       },
+    })
+
+    for (const decoration of [
+      makePicker('team-use', {
+        placeholder: '搜索团队预设…',
+        empty: '还没有团队预设。先用 /team-new 新建一个，保存后这里就会出现。',
+        noResults: '没有匹配的团队预设',
+      }),
+      makePicker('team-edit', {
+        placeholder: '搜索要修改的团队预设…',
+        empty: '还没有团队预设。先用 /team-new 新建一个，保存后才能修改。',
+        noResults: '没有匹配的团队预设',
+      }),
+    ]) {
+      scope.effect(() => commandUi.decorate(decoration), `team-orchestrator: /${decoration.name} preset picker`)
     }
-    scope.effect(() => commandUi.decorate(decoration), 'team-orchestrator: /team-use preset picker')
   })
 }
