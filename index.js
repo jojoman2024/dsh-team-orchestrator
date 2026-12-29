@@ -4,7 +4,8 @@
  * Responsibilities:
  *  - global team preset library + per-Session active bindings;
  *  - one tiny model-facing tool (protocol pointer) and /team-new, /team-use;
- *  - hidden team prompt via one dynamic system-prompt section;
+ *  - team prompt delivered as appended runtime context (user-role snapshot),
+ *    never as a system-prompt section, so the system prefix stays cacheable;
  *  - host-side model routing for native Agent Teams (event-driven: member
  *    primary assignment at `subagent/start`, capacity fallback at
  *    `agent/error`, sticky reset at `agent/inbox/claimed`);
@@ -446,7 +447,7 @@ export function apply(ctx) {
     const memberCount = binding.members.length
     const fallbackCount = binding.rootFallback.length
     const ownChains = binding.members.filter((member) => member.models.length > 0).length
-    return `已启用团队「${binding.name}」（${memberCount} 名成员；${ownChains} 名有独立模型策略，其余继承主控；主控兜底 ${fallbackCount} 个）。当前会话已开启原生 Team 模式，团队提示词已作为隐藏指令生效。`
+    return `已启用团队「${binding.name}」（${memberCount} 名成员；${ownChains} 名有独立模型策略，其余继承主控；主控兜底 ${fallbackCount} 个）。当前会话已开启原生 Team 模式，团队提示词将在下一次请求时作为运行上下文生效（不改动系统提示词）。`
   }
 
   async function sendTaskFollowup(agent, task) {
@@ -776,27 +777,25 @@ export function apply(ctx) {
 
   /* ----------------------------- registration ------------------------- */
 
-  ctx.effect(() => {
-    let order = 900
-    try {
-      order = ctx.systemPrompt.getSectionOrder('TEAM_POLICY') + 1
-    } catch {
-      order = 900
-    }
-    return ctx.systemPrompt.section({
-      name: 'team-orchestrator:protocol',
-      order,
-      interpolate: false,
-      replacement: '',
-      retirement: '团队编排已停用；此前的团队提示词不再生效。',
-      text: (context) => {
-        const sessionId = context?.agent?.id ?? context?.session?.id
-        if (sessionId === undefined) return ''
-        const binding = store.peekBinding(String(sessionId))
-        return binding?.prompt ?? ''
-      },
-    })
-  }, 'team-orchestrator: hidden team prompt section')
+  // Team prompt is delivered as a runtime-context snapshot (a sourced user-role
+  // message appended at the tail by DSH), NOT as a system-prompt section. The
+  // system prompt therefore stays byte-identical when a team is applied, edited
+  // or switched; only the appended snapshot changes, preserving the cached
+  // prefix. `interpolate: false` keeps literal `{{...}}` in team prompts safe,
+  // and `required: true` keeps the charter even when optional runtime context is
+  // suppressed. DSH re-injects the current snapshot after compaction.
+  ctx.effect(() => ctx.systemPrompt.context({
+    name: 'team-orchestrator:prompt',
+    order: 126,
+    interpolate: false,
+    required: true,
+    text: (context) => {
+      const sessionId = context?.session?.id
+      if (sessionId === undefined) return ''
+      const binding = store.peekBinding(String(sessionId))
+      return binding?.prompt ?? ''
+    },
+  }), 'team-orchestrator: team prompt runtime context')
 
   ctx.effect(() => {
     const disposers = []

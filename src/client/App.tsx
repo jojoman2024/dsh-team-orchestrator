@@ -745,7 +745,7 @@ export function App({ sessionId }: { sessionId: string }) {
                   aria-label="团队提示词"
                 />
                 <div className="dto-hint">
-                  提示词不包含成员模型名或优先级。它会在使用预设时一次性作为隐藏指令注入主会话，并显示在团队主控的系统上下文里；本面板始终展示当前版本。
+                  提示词不包含成员模型名或优先级。它会在使用预设后、下一次请求时作为运行上下文快照追加到主会话（不改动系统提示词；旧快照留在历史中，以最新为准）；本面板始终展示当前版本。
                 </div>
               </div>
             </div>
@@ -952,7 +952,7 @@ export function App({ sessionId }: { sessionId: string }) {
             </div>
             <div className="dto-modal-body">
               <div className="dto-hint">
-                已保存团队「{reapplyInfo.name}」。当前会话正在使用这个预设的旧快照；重新应用会更新主控系统上下文中的隐藏团队提示词，以及成员/根节点的模型策略。尚未开始的任务和新委派会使用新版本。
+                已保存团队「{reapplyInfo.name}」。当前会话正在使用这个预设的旧快照；重新应用会在下一次请求时追加新的团队提示词运行上下文（不改动系统提示词），并更新成员/根节点的模型策略。尚未开始的任务和新委派会使用新版本。
               </div>
               {busy ? <div className="dto-notice dto-notice-warn" style={{ marginTop: 10 }}>当前会话有任务进行中，暂时不能重新应用。可以先“稍后”，等任务结束后在团队库点击该预设的“重新应用”。</div> : null}
             </div>
