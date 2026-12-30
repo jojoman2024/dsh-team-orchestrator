@@ -65,6 +65,13 @@ export interface NodeView {
   running: boolean
   agentId: string | null
   canRestore: boolean
+  /** Whether this member ever had a creation record in the parent's subagent catalog. */
+  created?: boolean
+  /** Whether the member's agent is currently live (resident), not just created before. */
+  live?: boolean
+  /** Creation timestamp from the catalog record, when available. */
+  createdAt?: number | null
+  /** @deprecated compatibility alias for `live`; the catalog-backed flag is `created`. */
   spawned?: boolean
   inherited?: boolean
 }

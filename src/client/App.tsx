@@ -10,6 +10,7 @@ import {
   saveDraft,
 } from './api'
 import { clearIntent, setLive, useStore } from './store'
+import { memberState } from './memberState'
 import type {
   EditorState,
   Intent,
@@ -850,12 +851,16 @@ export function App({ sessionId }: { sessionId: string }) {
                           </div>
                           {(active.members ?? []).map((member: Member) => {
                             const node = runtime.members?.[member.id]
+                            const state = memberState(node)
                             return (
                               <div className="dto-live-row" key={member.id}>
                                 {statusDot(node?.status)}
                                 <span className="dto-live-name">{member.name}</span>
                                 <span className="dto-badge">{statusText(node?.status) || '—'}</span>
-                                {node?.spawned === false ? <span className="dto-badge">未创建</span> : null}
+                                {state?.running ? <span className="dto-badge dto-badge-success">运行中</span> : null}
+                                {state && !state.created ? <span className="dto-badge">未创建</span> : null}
+                                {state && state.created && !state.live ? <span className="dto-badge">已创建·空闲</span> : null}
+                                {state && state.created && state.live && !state.running ? <span className="dto-badge">已创建·待命</span> : null}
                                 <span className="dto-live-model" title={modelLabel(node?.currentModel)}>模型：{modelLabel(node?.currentModel)}</span>
                                 <div className="dto-live-actions">
                                   {node?.canRestore ? <button type="button" className="dto-btn dto-btn-sm" onClick={() => { void handleOverride(member.id, 'restore') }}>恢复首选</button> : null}

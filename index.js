@@ -824,7 +824,7 @@ export function apply(ctx) {
           sessionId,
           presets: store.listPresets(),
           active: store.getBinding(sessionId) ?? null,
-          runtime: sessionId ? runtime.runtimeView(sessionId) : null,
+          runtime: sessionId ? await runtime.runtimeView(sessionId) : null,
           session: {
             busy: sessionId ? runtime.isBusy(sessionId) : false,
             rootModel: selectionOfAgent(root),
@@ -847,7 +847,7 @@ export function apply(ctx) {
           ok: true,
           requests,
           active: sessionId ? compactBindingForUi(store.getBinding(sessionId)) : null,
-          runtime: sessionId ? runtime.runtimeView(sessionId) : null,
+          runtime: sessionId ? await runtime.runtimeView(sessionId) : null,
           session: {
             busy: sessionId ? runtime.isBusy(sessionId) : false,
             rootModel: selectionOfAgent(root),
@@ -909,7 +909,7 @@ export function apply(ctx) {
         if (!agent) throw new DomainError('NO_AGENT', '当前会话没有在线主代理')
         const preset = resolvePresetInput(store, { preset_id: body.presetId })
         const result = await activatePresetForAgent(agent, preset, { via: 'ui' })
-        sendJson(response, 200, { ok: true, active: result.binding, runtime: runtime.runtimeView(sessionId) })
+        sendJson(response, 200, { ok: true, active: result.binding, runtime: await runtime.runtimeView(sessionId) })
         return
       }
       if (pathname.endsWith('/override')) {

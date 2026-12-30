@@ -92,6 +92,7 @@
   - 「提示词」页：查看/手动编辑提示词、一键按编排重新生成；保存前若需模型同步会弹出差异预览，确认后才保存。
   - 保存当前生效的预设时，若内容有变化会提示「重新应用到当前会话」；任务运行中会提示稍后再应用。
 - 侧栏活动会话行：显示主控与各成员当前模型、状态（首选/自动降级/已固定）、固定/恢复按钮；显示「兜底链已用尽」等运行错误。
+- 成员创建状态与运行状态分开标注：**未创建**（父会话 `subagentCatalog` 无记录且当前无 live agent）、**已创建·空闲**（有持久创建记录但子代理已结算/释放）、**已创建·待命**（子代理 live 但当前未在跑）、**运行中**（live agent 正在跑）。「已创建」从父会话持久的 `subagent/catalog` 投影读取（`ctx.subagents.listDescendants`），因此后台子代理结算后不会被误标成「未创建」；读取失败时降级为只看 live agent，不显示误导性的「未创建」。
 
 ### 5. 模型侧工具（供主控调用）
 
@@ -219,11 +220,11 @@ node tests/run.mjs
 - `node tests/run.mjs`：纯逻辑测试 26 项（model 10 + prompt-sync 6 + fallback 6 + tool-input 4）。
 - 本机工作区 `.ui-test-tools/` 另有开发期验证脚本（不在本仓库内、不随插件分发）：
   - `host-test.mjs`：用真实 `index.js` + 模拟 DSH 服务与原生事件（`subagent/start`、`agent/error`、`agent/inbox/claimed`、`agent/inbox/discarded`、`session/event`）的宿主集成测试，94 项断言，覆盖保存/合并、应用/Team 模式、独立与继承成员路由、主控与成员兜底、固定/恢复、耗尽、取消回滚、切换团队、下一请求复位、空闲阻断、意图队列与确认，`/presets` 列表与 `/team-use` 名称含空格/括号、`使用` 开头名称、id、无任务等解析场景，团队提示词走运行上下文（不注册 system-prompt section、主会话取当前快照、子代理为空），以及三级协议（help 索引、三个 topic 各自返回、未知 topic 拒绝、工具 schema 短指针）、`/team-edit` 门禁与校验（缺需求、无请求/预设不匹配拒绝、过期 revision/哈希拒绝、`PROMPT_REQUIRED`、配置变但提示词未变拒绝、仅模型链变更允许、合法修改只开草稿不落库、`/save` 后 revision 递增且 `promptMode` 为 manual）。
-  - `test-ui.mjs`：用 Playwright + React 挂载真实 `lib/client.js`、模拟右栏服务、`commandUi`/`sessions`/`conversation` 与宿主接口的浏览器冒烟测试，覆盖首页、脑图、成员编辑、模型选择、提示词差异确认、应用与重新应用、自动打开草稿，`/team-use` 与 `/team-edit` 的 popupSelect 装饰（选项来源、当前生效徽标、选中后写回 `/team-use <预设名> ` / `/team-edit <预设名> ` 草稿、空库与读取失败），以及模型修改草稿（自动打开编辑页、显示「未保存」与模型修改提示、保存按钮可用、保存前预设库不变、点击保存后更新并递增 revision）；通过时无页面/控制台错误。截图见 `.ui-test-tools/screenshots/`。
+  - `test-ui.mjs`：用 Playwright + React 挂载真实 `lib/client.js`、模拟右栏服务、`commandUi`/`sessions`/`conversation` 与宿主接口的浏览器冒烟测试，覆盖首页、脑图、成员编辑、模型选择、提示词差异确认、应用与重新应用、自动打开草稿，`/team-use` 与 `/team-edit` 的 popupSelect 装饰（选项来源、当前生效徽标、选中后写回 `/team-use <预设名> ` / `/team-edit <预设名> ` 草稿、空库与读取失败），以及模型修改草稿（自动打开编辑页、显示「未保存」与模型修改提示、保存按钮可用、保存前预设库不变、点击保存后更新并递增 revision）；成员状态徽标（未创建 / 已创建·空闲 / 已创建·待命 / 运行中）与 live→结算的轮询更新也在其中覆盖；通过时无页面/控制台错误。截图见 `.ui-test-tools/screenshots/`。
 
 ### 验证状态（如实）
 
-- 已通过：纯逻辑测试 26/26；宿主集成 94/94（模拟 DSH 服务，非真实模型调用）；浏览器冒烟通过（含 `/team-edit` 选择器与修改草稿保存流程）。
+- 已通过：纯逻辑测试 26/26；宿主集成 100/100（模拟 DSH 服务，非真实模型调用；含 `subagentCatalog` 创建记录与 live 状态分离、catalog 读取失败的降级）；浏览器冒烟通过（含成员状态徽标与 live→结算的轮询更新、`/team-edit` 选择器与修改草稿保存流程）。
 - 已实测：插件在当前桌面 profile 中加载为 active；`team_orchestrator list_presets` 在真实会话可用；右栏 slot 类型已注册（`sidebar.right.pane.tab` 的 `dsh-team-orchestrator/panel`）。
 - `/team-use` 与 `/team-edit` 弹窗：客户端装饰的 `popupSelect` 规格、选项拉取与草稿回填在本地模拟的 `commandUi`/`sessions`/`conversation` 环境中验证通过；**原生弹窗在真实 DSH 页面中的实际交互（以及真实输入框 `setDraft` 的时序）需以页面实测为准**。
 - **`/team-edit` 的真实端到端流程未在本会话的真实页面里实际点击验证**：命令解析、宿主 followup、门禁与校验、`/save` 落盘由宿主集成测试覆盖；右侧打开修改草稿与保存由挂载真实客户端 bundle 的浏览器冒烟覆盖；真实模型在一次 `/team-edit` 请求里调用 `open_modify_draft` 的完整链路建议首次在可牺牲的预设上试一次。

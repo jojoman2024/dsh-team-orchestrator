@@ -1,4 +1,5 @@
 import type { Member, ModelRef, NodeView, Preset, RuntimeView, SelectedNode } from './types'
+import { memberState } from './memberState'
 
 interface PickerRequest {
   title: string
@@ -103,12 +104,15 @@ function LiveBox(props: {
 }) {
   const { nodeKey, node, modelLabel, openModelPicker, onOverride } = props
   if (!node) return null
+  const state = memberState(node)
   return (
     <div className="dto-live-box">
       <div className="dto-live-box-title">
         当前会话实时状态 {statusBadge(node.status)}
         {node.running ? <span className="dto-badge dto-badge-success">运行中</span> : null}
-        {!node.spawned && nodeKey !== 'root' ? <span className="dto-badge">尚未创建</span> : null}
+        {nodeKey !== 'root' && state && !state.created ? <span className="dto-badge">尚未创建</span> : null}
+        {nodeKey !== 'root' && state && state.created && !state.live ? <span className="dto-badge">已创建·空闲</span> : null}
+        {nodeKey !== 'root' && state && state.created && state.live && !state.running ? <span className="dto-badge">已创建·待命</span> : null}
       </div>
       <div className="dto-live-box-row"><span className="dto-hint">当前模型：</span>{modelLabel(node.currentModel)}</div>
       <div className="dto-live-box-row"><span className="dto-hint">首选模型：</span>{modelLabel(node.primaryModel)}</div>
