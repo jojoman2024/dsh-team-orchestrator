@@ -1,7 +1,7 @@
 # DSH 0.4.0-rc.1 host-API notes — `dsh-team-orchestrator`
 
 **Scope:** host APIs needed for `/team-new`, `/team-use`, one tiny model-facing tool, hidden per-session prompt, resume-safe state, and an auxiliary-LLM prompt editor.
-**Installation verified:** `%USERPROFILE%\AppData\Local\Programs\DeepSeek Harness\resources\app.asar\dsh` — `@deepseek-ai/dsh-desktop-runtime` **0.4.0-rc.1** (`dsh/package.json:1-13`), Desktop profile `desktop`, `DSH_HOME=%USERPROFILE%\.dsh`.
+**Installation verified:** `<DeepSeek Harness install>\resources\app.asar\dsh` — `@deepseek-ai/dsh-desktop-runtime` **0.4.0-rc.1** (`dsh/package.json:1-13`), Desktop profile `desktop`, `DSH_HOME=~/.dsh`.
 **Runtime verification (2026-12-28):** `cordis_inspect` Host `Service` catalog shows live services `commands`, `tools`, `systemPrompt`, `agents`, `auxiliaryModel`, `llm`, `skills`, `storage`, `storageDomain`, `sessionProjections`, `agentTeams`. `ctx.auxiliaryModel` and the skill stack are mounted in this profile. `dsh-home-paths` is a **library**, not a `ctx` service. `dsh-llm` exposes both `ctx.llm.stream(options)` and `ctx.llm.prepareCall(...)`.
 
 All paths below are relative to `...\app.asar\dsh\node_modules\@deepseek-ai\`; `lib/` mirrors `src/`.
@@ -321,15 +321,15 @@ For a global system-prompt section, no per-agent registration is needed: the cal
 ### Recommended: plugin-owned JSON under DSH home `data/` category
 
 DSH home resolution (`@deepseek-ai/dsh-home-paths/README.md:34-55`):
-- `resolveDshHome()` = explicit override, else `$DSH_HOME`, else `~/.dsh`. Here `DSH_HOME=%USERPROFILE%\.dsh`.
+- `resolveDshHome()` = explicit override, else `$DSH_HOME`, else `~/.dsh`. Here `DSH_HOME=~/.dsh`.
 - New files under the home use `dshPath(category, ...segments)`, with the **owner directory name first** (package name without the `@deepseek-ai/dsh-` prefix). Categories: `config` for human config, `data` for records whose loss loses user work, `state` for replaceable logs/ids/cache-like records, `cache`, `backup`.
 - A preset library + per-session bindings are user work → **`data`**. So:
   ```ts
   import { dshPath } from '@deepseek-ai/dsh-home-paths'
   const STATE_FILE = dshPath('data', 'team-orchestrator', 'state.json')
-  // => %USERPROFILE%\.dsh\data\team-orchestrator\state.json
+  // => ~/.dsh/data/team-orchestrator/state.json
   ```
-  The requested `%USERPROFILE%\.dsh\team-orchestrator\state.json` works mechanically but is **not** the DSH home convention. Prefer `~/.dsh/data/team-orchestrator/state.json`. (`dsh-home-paths` is a direct library dependency, not a Cordis service; there is no `ctx.homePaths`.)
+  The requested `~/.dsh/team-orchestrator/state.json` works mechanically but is **not** the DSH home convention. Prefer `~/.dsh/data/team-orchestrator/state.json`. (`dsh-home-paths` is a direct library dependency, not a Cordis service; there is no `ctx.homePaths`.)
 - Host plugins may write there: it is the documented home category mechanism; `dsh-atomic-write` is the supported atomic writer. Existing plugins in this workspace write under `~/.dsh`, but new files should follow `dshPath`.
 - Robustness: `writeFileAtomic` (same-directory temp + rename; Windows retries transient EACCES/EBUSY/EPERM; parent dirs created; requires explicit `mode`) and `withFileLock` for read-modify-write across processes (`dsh-atomic-write/README.md:28-63`).
 

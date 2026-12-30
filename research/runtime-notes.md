@@ -1,10 +1,10 @@
 # DSH 0.4.0-rc.1 runtime notes — per-member model routing, host-side failover, native Agent Teams
 
 Status: **source-read against the installed Desktop runtime, no live probes were run** (task was read-only; profile untouched).
-- Installation: `%USERPROFILE%\AppData\Local\Programs\DeepSeek Harness\resources\app.asar\dsh\`
+- Installation: `<DeepSeek Harness install>\resources\app.asar\dsh\`
 - Version: `@deepseek-ai/dsh-desktop-runtime` **0.4.0-rc.1**; every `@deepseek-ai/dsh-*` package at `0.4.0-rc.1`.
 - All paths below are relative to `...\app.asar\dsh\node_modules\@deepseek-ai\`; `file:line` is the **shipped `src/`** (source is present next to `lib/`). Files under `app.asar` are readable with the `read` tool; native `ls`/`cat`/`grep`/`node` do not work on the archive.
-- Profile looked at (not modified): `%USERPROFILE%\.dsh\profiles\desktop\cordis.patch.yml` (composed after the `dsh-base` / `dsh-web-app` bundles).
+- Profile looked at (not modified): `~/.dsh/profiles/desktop/cordis.patch.yml` (composed after the `dsh-base` / `dsh-web-app` bundles).
 
 Conclusion up front: **everything the requirement needs is implementable on the host without replacing native tools**: route each member at `subagent/start` with `agent.model.select`; detect terminal model-request failures at the `agent/error` emit event (emitted immediately before `turn/end`, never for aborts, and outside any append boundary); switch with `agent.model.select`; auto-continue the same Agent by prepending a recovery user message to `next-turn` and waking after `whenIdle()`; and enable Team mode per root with `ctx.agentTeams.setEnabled`. **Never append session events from `session/event` listeners** (the store rejects reentrant appends); sticky reset belongs on `agent/inbox/claimed`. Do **not** build fallback on `agent/request-finish` retry or on an `llm/stream` middleware; both were evaluated and rejected below.
 

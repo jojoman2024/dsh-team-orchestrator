@@ -46,5 +46,13 @@
       ]
     }
   },
-  "license": "MIT"
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/jojoman2024/dsh-team-orchestrator.git"
+  },
+  "homepage": "https://github.com/jojoman2024/dsh-team-orchestrator#readme",
+  "bugs": {
+    "url": "https://github.com/jojoman2024/dsh-team-orchestrator/issues"
+  }
 }

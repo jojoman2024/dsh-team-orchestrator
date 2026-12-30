@@ -2,7 +2,7 @@
 
 Scope: client plugin contract, right-sidebar page type + auto-open, host→client signalling, tab body props,
 theme/icons, model catalog. Verified against the **installed** 0.4.0-rc.1 in
-`%USERPROFILE%\AppData\Local\Programs\DeepSeek Harness\resources\app.asar\dsh\node_modules\@deepseek-ai\`
+`<DeepSeek Harness install>\resources\app.asar\dsh\node_modules\@deepseek-ai\`
 ("`$PKG`" below) and the running desktop profile (`DSH_PROFILE=desktop`).
 Read-only research; nothing was installed or modified.
 
@@ -576,7 +576,7 @@ dsh-team-orchestrator/
 
 ## 10. References (installed, read-only)
 
-Base: `%USERPROFILE%\AppData\Local\Programs\DeepSeek Harness\resources\app.asar\dsh\node_modules\@deepseek-ai\`
+Base: `<DeepSeek Harness install>\resources\app.asar\dsh\node_modules\@deepseek-ai\`
 
 - `dsh-client-ui-sidebar-right/README.md` — 82-92 (two-stage seats), 94-118 (`ctx.sidebarRight`), 125-129 (Tab
   domain), 131-142 (guide), 164-170 (limitations)

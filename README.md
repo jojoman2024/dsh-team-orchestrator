@@ -26,12 +26,13 @@
 
 ## 安装
 
-插件位于本工作区 `dsh-team-orchestrator/`，已以 bundle 形式安装进当前桌面 profile（`include:team-orchestrator` → `dsh-team-orchestrator`）。
+仓库地址：<https://github.com/jojoman2024/dsh-team-orchestrator>。当前桌面 profile 已以 bundle 形式安装（`include:team-orchestrator` → `dsh-team-orchestrator`，link 到本地工作区）。
 
-重新加载/安装可：
+从仓库安装可：
 
-1. 用插件管理工具安装目录：`plugin_manager install_bundle target=D:\dsh_workplace\2026-08-21\dsh-team-orchestrator`
-2. 让宿主重新组合入口：`plugin_manager set_plugin target="include:team-orchestrator" enabled=true`
+1. 克隆仓库：`git clone https://github.com/jojoman2024/dsh-team-orchestrator`
+2. 用插件管理工具安装目录：`plugin_manager install_bundle target=<仓库目录>`（或在 DSH 插件管理页面添加该目录）
+3. 让宿主重新组合入口：`plugin_manager set_plugin target="include:team-orchestrator" enabled=true`
 
 安装契约：
 - `cordis.patch.yml` 插入宿主 entry（`id: team-orchestrator`，`name: dsh-team-orchestrator`），否则客户端模块不会被扫描加载。
@@ -191,16 +192,16 @@ research/              开发期间对 DSH 0.4.0-rc.1 源码/运行时的调研�
 
 ## 构建与测试
 
-依赖 DSH 工作区里的 tsdown（`dsh-workspace-auto-030/node_modules/.bin/tsdown.cmd`）构建客户端：
+构建客户端需要 `tsdown`（任意可用版本即可；开发时用的是 DSH 工作区里 `dsh-workspace-auto-030` 的版本，按本机实际路径替换）：
 
 ```powershell
-cd D:\dsh_workplace\2026-08-21\dsh-team-orchestrator
-& '..\dsh-workspace-auto-030\node_modules\.bin\tsdown.cmd' --config tsdown.config.mjs
+cd dsh-team-orchestrator
+& '<path-to-tsdown.cmd>' --config tsdown.config.mjs
 node tests/run.mjs
 ```
 
 - `node tests/run.mjs`：纯逻辑测试 26 项（model 10 + prompt-sync 6 + fallback 6 + tool-input 4）。
-- 工作区 `.ui-test-tools/` 另有开发期验证脚本（不随插件分发）：
+- 本机工作区 `.ui-test-tools/` 另有开发期验证脚本（不在本仓库内、不随插件分发）：
   - `host-test.mjs`：用真实 `index.js` + 模拟 DSH 服务与原生事件（`subagent/start`、`agent/error`、`agent/inbox/claimed`、`agent/inbox/discarded`、`session/event`）的宿主集成测试，94 项断言，覆盖保存/合并、应用/Team 模式、独立与继承成员路由、主控与成员兜底、固定/恢复、耗尽、取消回滚、切换团队、下一请求复位、空闲阻断、意图队列与确认，`/presets` 列表与 `/team-use` 名称含空格/括号、`使用` 开头名称、id、无任务等解析场景，团队提示词走运行上下文（不注册 system-prompt section、主会话取当前快照、子代理为空），以及三级协议（help 索引、三个 topic 各自返回、未知 topic 拒绝、工具 schema 短指针）、`/team-edit` 门禁与校验（缺需求、无请求/预设不匹配拒绝、过期 revision/哈希拒绝、`PROMPT_REQUIRED`、配置变但提示词未变拒绝、仅模型链变更允许、合法修改只开草稿不落库、`/save` 后 revision 递增且 `promptMode` 为 manual）。
   - `test-ui.mjs`：用 Playwright + React 挂载真实 `lib/client.js`、模拟右栏服务、`commandUi`/`sessions`/`conversation` 与宿主接口的浏览器冒烟测试，覆盖首页、脑图、成员编辑、模型选择、提示词差异确认、应用与重新应用、自动打开草稿，`/team-use` 与 `/team-edit` 的 popupSelect 装饰（选项来源、当前生效徽标、选中后写回 `/team-use <预设名> ` / `/team-edit <预设名> ` 草稿、空库与读取失败），以及模型修改草稿（自动打开编辑页、显示「未保存」与模型修改提示、保存按钮可用、保存前预设库不变、点击保存后更新并递增 revision）；通过时无页面/控制台错误。截图见 `.ui-test-tools/screenshots/`。
 
