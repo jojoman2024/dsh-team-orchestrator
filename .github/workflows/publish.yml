@@ -1,0 +1,80 @@
+# 发布到 npm：在 GitHub 上「发布 Release」= 同时发 npm。
+#
+# 身份靠 OIDC trusted publishing，不是 token：CI 里不放 NPM_TOKEN /
+# NODE_AUTH_TOKEN。首次使用前需在 npm 包设置页配置一次 Trusted Publisher
+# （只能由账号持有者用安全密钥完成）：
+#   https://www.npmjs.com/package/dsh-team-orchestrator → Settings → Trusted publishing
+#     Organization or user = jojoman2024
+#     Repository           = dsh-team-orchestrator
+#     Workflow filename    = publish.yml   ← 只需 basename，必须与本文件名逐字一致
+#     Environment          = 留空（本文件没有 environment:）
+#     Allowed actions      = Allow `npm publish`
+#   也可用 CLI：npm trust github dsh-team-orchestrator --file publish.yml \
+#     --repo jojoman2024/dsh-team-orchestrator --allow-publish
+#
+# 发版流程：
+#   1. 需要时重新构建 lib/client.js 并提交；修改 package.json 的 version 并提交；
+#   2. 推送到默认分支 master；
+#   3. 在 GitHub 上创建并「发布」一个 tag 为 v<version> 的 Release（draft 不触发）；
+#   4. 本 workflow 校验 tag 与 package.json 一致、版本尚未发布，然后 npm publish。
+#      prepublishOnly 会先跑纯逻辑测试与发布包检查。
+name: publish
+
+on:
+  release:
+    types: [published]
+
+concurrency:
+  group: npm-publish
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+  id-token: write # OIDC 换短期凭据必需
+
+jobs:
+  npm:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+
+      # 必须 Node 24（自带 npm ≥ 11.5.1，发布请求才会附带 OIDC 头）。
+      # 刻意不传 registry-url，避免生成引用空 NODE_AUTH_TOKEN 的 .npmrc；
+      # 注册表由 package.json 的 publishConfig.registry 固定为 npmjs。
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+
+      - name: 校验 tag 与 package.json 版本一致
+        run: |
+          set -eu
+          tag="${GITHUB_REF_NAME#v}"
+          pkg="$(node -p "require('./package.json').version")"
+          echo "release tag = $GITHUB_REF_NAME ／ package.json version = $pkg"
+          if [ "$tag" != "$pkg" ]; then
+            echo "::error::Release tag（$GITHUB_REF_NAME）与 package.json 版本（$pkg）不一致"
+            exit 1
+          fi
+
+      - name: 确认该版本尚未发布
+        run: |
+          set -eu
+          pkg="$(node -p "require('./package.json').version")"
+          if npm view "dsh-team-orchestrator@$pkg" version >/dev/null 2>&1; then
+            echo "::error::npm 上已存在 dsh-team-orchestrator@$pkg —— 先 bump package.json 的 version 再发"
+            exit 1
+          fi
+
+      - name: 打印 OIDC 上下文与版本
+        run: |
+          echo "repository:       ${GITHUB_REPOSITORY}"
+          echo "repository_owner: ${GITHUB_REPOSITORY_OWNER}"
+          echo "workflow:         ${GITHUB_WORKFLOW}"
+          echo "workflow_ref:     ${GITHUB_WORKFLOW_REF}"
+          echo "ref:              ${GITHUB_REF}"
+          echo "node:             $(node --version) ／ npm: $(npm --version)"
+          echo "（npm 侧必须配成 Workflow filename = publish.yml，Environment 留空）"
+
+      - name: 发布到 npm
+        run: npm publish

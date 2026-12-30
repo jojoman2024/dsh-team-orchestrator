@@ -2,7 +2,7 @@
   "name": "dsh-team-orchestrator",
   "displayName": "团队编排",
   "description": "面向 DSH 原生 Agent Teams 的团队预设与编排插件：右栏脑图编排职责、配置成员模型优先级与自动兜底、生成并注入团队提示词。详细说明见 README.md。",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "type": "module",
   "engines": {
     "node": "^24.22.3 || >=26.13.1",
@@ -48,6 +48,10 @@
     }
   },
   "license": "MIT",
+  "publishConfig": {
+    "access": "public",
+    "registry": "https://registry.npmjs.org/"
+  },
   "repository": {
     "type": "git",
     "url": "git+https://github.com/jojoman2024/dsh-team-orchestrator.git"

@@ -20,7 +20,10 @@ if (process.env.npm_execpath && /npm-cli\.js$/.test(process.env.npm_execpath)) {
   raw = execFileSync('npm', npmArgs, { cwd: root, encoding: 'utf8', shell: process.platform === 'win32' })
 }
 
-const packed = JSON.parse(raw)[0]
+// npm 10: `npm pack --json` prints an array of pack results.
+// npm 11/12 (Node 24 on GitHub Actions): it prints an object keyed by package name.
+const parsed = JSON.parse(raw)
+const packed = Array.isArray(parsed) ? parsed[0] : parsed?.[Object.keys(parsed)[0]]
 const files = Array.isArray(packed?.files) ? packed.files : []
 const byPath = new Map(files.map((file) => [file.path, file]))
 

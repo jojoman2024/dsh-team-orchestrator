@@ -192,6 +192,20 @@ research/              开发期间对 DSH 0.4.0-rc.1 源码/运行时的调研�
 宿主 HTTP 路由（同源、受 DSH 认证保护，均由右栏客户端调用）：
 `GET /plugins/dsh-team-orchestrator/{models,presets,state,inbox}`；`POST /plugins/dsh-team-orchestrator/{save,prompt/generate,duplicate,delete,apply,override,ui/ack}`。
 
+## 发版（GitHub Release → 自动同步 npm）
+
+仓库通过 [`.github/workflows/publish.yml`](.github/workflows/publish.yml) + **npm Trusted Publishing（GitHub Actions OIDC）** 自动发布到 npm，不需要任何 token/secret。
+
+发版步骤：
+
+1. 如果改了客户端界面，先重新构建 `lib/client.js` 并提交（构建方式见下节）。
+2. 把 `package.json` 的 `version` 改成新版本号（例如 `0.1.1`），提交并推送到 `master`。
+3. 在 GitHub 上创建并**发布**一个 Release，tag 写成 `v<version>`（如 `v0.1.1`；**draft 不会触发**）。可以用 `gh release create v0.1.1 --title "v0.1.1" --notes "..."`。
+4. Actions 会自动：校验 tag 与 `package.json` 版本一致 → 确认该版本尚未发布到 npm → `npm publish`（`prepublishOnly` 会先跑 26 项纯逻辑测试与发布包检查）。
+5. 成功后 `https://www.npmjs.com/package/dsh-team-orchestrator` 出现新版本；失败可在 Actions 里「Re-run failed jobs」重试。
+
+一次性配置（已在本仓库配好）：npm 包 `dsh-team-orchestrator` 的 Trusted Publisher 设为 GitHub Actions — 用户 `jojoman2024`、仓库 `dsh-team-orchestrator`、Workflow filename `publish.yml`、Environment 留空、允许 `npm publish`。以后发版不需要再手动 `npm publish` 或输入安全密钥。
+
 ## 构建与测试
 
 构建客户端需要 `tsdown`（任意可用版本即可；开发时用的是 DSH 工作区里 `dsh-workspace-auto-030` 的版本，按本机实际路径替换）：
