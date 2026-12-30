@@ -26,7 +26,9 @@
 
 ## 安装
 
-仓库地址：<https://github.com/jojoman2024/dsh-team-orchestrator>。当前桌面 profile 已以 bundle 形式安装（`include:team-orchestrator` → `dsh-team-orchestrator`，link 到本地工作区）。
+仓库地址：<https://github.com/jojoman2024/dsh-team-orchestrator>；npm 包：<https://www.npmjs.com/package/dsh-team-orchestrator>。当前桌面 profile 已以 bundle 形式安装（`include:team-orchestrator` → `dsh-team-orchestrator`，link 到本地工作区）。
+
+从 npm 安装（适合连不上 GitHub 的环境）：在 DSH 插件管理里填包名 `dsh-team-orchestrator`，或 `plugin_manager install_bundle target=dsh-team-orchestrator`，再让宿主重新组合入口。
 
 从仓库安装可：
 
