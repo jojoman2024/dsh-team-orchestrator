@@ -73,7 +73,11 @@ export function apply(ctx: any) {
         try {
           const data = await getInbox(sessionId)
           if (stopped || !data?.ok) return
-          setLive(sessionId, { runtime: data.runtime ?? null, session: data.session ?? null })
+          setLive(sessionId, {
+            runtime: data.runtime ?? null,
+            session: data.session ?? null,
+            ...(Object.prototype.hasOwnProperty.call(data, 'active') ? { active: data.active ?? null } : {}),
+          })
           for (const request of Array.isArray(data.requests) ? data.requests : []) {
             if (!request?.id || seen.has(request.id)) continue
             const mounted = nav.mounted?.getSnapshot?.()

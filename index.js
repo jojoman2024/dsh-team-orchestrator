@@ -400,6 +400,13 @@ async function mergePromptWithModel(ctx, agent, plan, signal) {
 
 /* --------------------------------- apply ------------------------------- */
 
+/** UI-facing binding summary: keep members/name/revision, drop the full prompt. */
+function compactBindingForUi(binding) {
+  if (!binding || typeof binding !== 'object') return null
+  const { prompt: _prompt, ...rest } = binding
+  return rest
+}
+
 export function apply(ctx) {
   const store = new TeamStore(stateFilePath())
   const catalog = new ModelCatalog(ctx)
@@ -839,6 +846,7 @@ export function apply(ctx) {
         sendJson(response, 200, {
           ok: true,
           requests,
+          active: sessionId ? compactBindingForUi(store.getBinding(sessionId)) : null,
           runtime: sessionId ? runtime.runtimeView(sessionId) : null,
           session: {
             busy: sessionId ? runtime.isBusy(sessionId) : false,

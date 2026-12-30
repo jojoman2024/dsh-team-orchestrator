@@ -109,6 +109,8 @@ export interface PresetChoice {
 export interface LiveInfo {
   runtime: RuntimeView | null
   session: SessionInfo | null
+  /** Compact active binding from the 1s `/inbox` poll (no full prompt). */
+  active?: any | null
 }
 
 export type SelectedNode =

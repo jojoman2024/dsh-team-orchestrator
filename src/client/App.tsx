@@ -207,7 +207,11 @@ export function App({ sessionId }: { sessionId: string }) {
       setData(response)
       dataRef.current = response
       setLoadError(null)
-      setLive(sessionId, { runtime: response.runtime ?? null, session: response.session ?? null })
+      setLive(sessionId, {
+        runtime: response.runtime ?? null,
+        session: response.session ?? null,
+        active: response.active ?? null,
+      })
       return response
     }
     setLoadError(response.error || '读取团队数据失败')
@@ -234,6 +238,26 @@ export function App({ sessionId }: { sessionId: string }) {
     })
     return () => { alive = false }
   }, [sessionId, refreshState, loadModels])
+
+  // `/inbox` is polled every second and now carries a compact active binding.
+  // Merge it into `data.active` so teams activated via `/team-use` or the
+  // apply_preset tool show up without remounting this keepMounted sidebar tab.
+  useEffect(() => {
+    if (!live || !Object.prototype.hasOwnProperty.call(live, 'active')) return
+    const current = dataRef.current
+    if (!current) return
+    const prev = current.active ?? null
+    const next = live.active ?? null
+    const same = (prev?.presetId ?? null) === (next?.presetId ?? null)
+      && (prev?.revision ?? null) === (next?.revision ?? null)
+      && (prev?.name ?? null) === (next?.name ?? null)
+      && (prev?.activatedAt ?? null) === (next?.activatedAt ?? null)
+      && Boolean(prev?.presetDeleted) === Boolean(next?.presetDeleted)
+    if (same) return
+    const updated: StateResponse = { ...current, active: next }
+    dataRef.current = updated
+    setData(updated)
+  }, [live, data])
 
   const modelIndex = useMemo(() => {
     const map = new Map<string, { model: ModelInfo; groupName: string }>()
