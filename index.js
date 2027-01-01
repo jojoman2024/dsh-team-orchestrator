@@ -21,12 +21,14 @@ import { defineTool } from '@deepseek-ai/dsh-tools'
 import { TeamStore } from './lib/store.js'
 import { ModelCatalog } from './lib/catalog.js'
 import { TeamRuntime } from './lib/controller.js'
+import { SessionTeamService } from './lib/session-team.js'
 import {
   PROMPT_MODE,
   ValidationError,
   describePromptChanges,
   generatePrompt,
   normalizePreset,
+  snapshotPreset,
 } from './lib/model.js'
 import { extractToolInput } from './lib/tool-input.js'
 import {
@@ -152,6 +154,9 @@ function errorPayload(error) {
   if (error?.reason !== undefined) payload.reason = error.reason
   if (error?.changes !== undefined) payload.changes = error.changes
   if (error?.canRegenerate !== undefined) payload.canRegenerate = error.canRegenerate
+  if (error?.sessionRevision !== undefined) payload.sessionRevision = error.sessionRevision
+  if (error?.currentName !== undefined) payload.currentName = error.currentName
+  if (error?.currentUpdatedAt !== undefined) payload.currentUpdatedAt = error.currentUpdatedAt
   return { status, payload }
 }
 
@@ -403,7 +408,7 @@ async function mergePromptWithModel(ctx, agent, plan, signal) {
 /** UI-facing binding summary: keep members/name/revision, drop the full prompt. */
 function compactBindingForUi(binding) {
   if (!binding || typeof binding !== 'object') return null
-  const { prompt: _prompt, ...rest } = binding
+  const { prompt: _prompt, promptPendingBase: _pendingBase, ...rest } = binding
   return rest
 }
 
@@ -411,6 +416,13 @@ export function apply(ctx) {
   const store = new TeamStore(stateFilePath())
   const catalog = new ModelCatalog(ctx)
   const runtime = new TeamRuntime({ ctx, store, catalog })
+  const sessionTeam = new SessionTeamService({
+    ctx,
+    store,
+    runtime,
+    mergePrompt: mergePromptWithModel,
+    log: (level, ...args) => log(ctx, level, ...args),
+  })
   const pending = new Map() // sessionId -> Map<intentId, {id, createdAt, view, ...payload}>
   // /team-edit -> the one pending modify request per session. The modify tool
   // only opens a draft while a matching request is alive, and consumes it on
@@ -465,6 +477,57 @@ export function apply(ctx) {
     return root ? String(root.id) : undefined
   }
 
+  /**
+   * Bind a preset to a Session while preserving Session-only state:
+   *  - re-applying the same preset keeps session-added members;
+   *  - switching to a different preset makes old extras confirmation-only;
+   *  - the first team-binding baseline survives rebinds.
+   */
+  function bindSessionPreset(sessionId, preset, previous) {
+    if (!previous) return store.bind(sessionId, preset)
+    const samePreset = previous.presetId === preset.id
+    const added = Array.isArray(previous.sessionAdded) ? previous.sessionAdded : []
+    const addedIds = new Set(added.map((entry) => entry.memberId))
+    const sessionMembers = samePreset
+      ? (previous.members ?? []).filter((member) => addedIds.has(member.id))
+      : []
+    const sessionGroups = samePreset ? (previous.groups ?? []) : []
+    const carriedAdded = samePreset
+      ? added.filter((entry) => sessionMembers.some((member) => member.id === entry.memberId))
+      : []
+    let binding = store.bind(sessionId, preset, {
+      sessionMembers,
+      sessionGroups,
+      sessionAdded: carriedAdded,
+      sessionTeamSince: previous.sessionTeamSince,
+      ignoredSessionMembers: previous.ignoredSessionMembers ?? [],
+      confirmExtrasBefore: samePreset ? (previous.confirmExtrasBefore ?? 0) : Date.now(),
+      promptPending: false,
+      promptPendingBase: null,
+      promptPendingError: null,
+    })
+    if (samePreset && sessionMembers.length > 0) {
+      // The preset prompt only describes preset members. Session-added members
+      // survived this re-apply, so mark the prompt for synchronization again.
+      const base = snapshotPreset(preset)
+      binding = store.updateBinding(sessionId, (next) => {
+        next.promptPending = true
+        next.promptPendingBase = {
+          name: base.name,
+          description: base.description,
+          groups: base.groups,
+          members: base.members,
+          rootFallback: base.rootFallback,
+          prompt: base.prompt,
+          promptMode: base.promptMode,
+        }
+        next.promptPendingError = null
+        return next
+      })
+    }
+    return binding
+  }
+
   async function activatePresetForAgent(agent, preset, { via = 'ui', signal, strictIdle = true } = {}) {
     if (!agent) throw new DomainError('NO_AGENT', '当前会话没有可用的主代理')
     const root = rootOfAgent(agent)
@@ -485,7 +548,7 @@ export function apply(ctx) {
     } catch (error) {
       throw new DomainError('TEAM_MODE_FAILED', `无法为当前会话开启原生 Team 模式：${errorText(error)}`)
     }
-    const binding = store.bind(sessionId, preset)
+    const binding = bindSessionPreset(sessionId, preset, previous)
     runtime.afterBinding(sessionId, { previousPresetId: previous?.presetId })
     return { binding, root, sessionId }
   }
@@ -818,13 +881,17 @@ export function apply(ctx) {
       const sessionId = url.searchParams.get('sessionId') ?? ''
       try {
         store.reload()
+        if (sessionId) {
+          try { await sessionTeam.syncSession(sessionId) } catch (error) { log(ctx, 'warn', '[team-orchestrator] state session-team sync:', errorText(error)) }
+        }
         const root = sessionId ? ctx.agents.get(sessionId) : undefined
         sendJson(response, 200, {
           ok: true,
           sessionId,
           presets: store.listPresets(),
-          active: store.getBinding(sessionId) ?? null,
+          active: sessionId ? store.getBinding(sessionId) ?? null : null,
           runtime: sessionId ? await runtime.runtimeView(sessionId) : null,
+          sessionTeam: sessionId ? await sessionTeam.sessionState(sessionId) : null,
           session: {
             busy: sessionId ? runtime.isBusy(sessionId) : false,
             rootModel: selectionOfAgent(root),
@@ -841,6 +908,9 @@ export function apply(ctx) {
       const sessionId = url.searchParams.get('sessionId') ?? ''
       try {
         pruneIntents(sessionId)
+        if (sessionId) {
+          try { await sessionTeam.syncSession(sessionId) } catch (error) { log(ctx, 'warn', '[team-orchestrator] inbox session-team sync:', errorText(error)) }
+        }
         const requests = [...(pending.get(sessionId)?.values() ?? [])]
         const root = sessionId ? ctx.agents.get(sessionId) : undefined
         sendJson(response, 200, {
@@ -848,6 +918,7 @@ export function apply(ctx) {
           requests,
           active: sessionId ? compactBindingForUi(store.getBinding(sessionId)) : null,
           runtime: sessionId ? await runtime.runtimeView(sessionId) : null,
+          sessionTeam: sessionId ? await sessionTeam.sessionState(sessionId) : null,
           session: {
             busy: sessionId ? runtime.isBusy(sessionId) : false,
             rootModel: selectionOfAgent(root),
@@ -878,6 +949,81 @@ export function apply(ctx) {
         const requestId = String(body.requestId ?? '')
         pending.get(sessionId)?.delete(requestId)
         sendJson(response, 200, { ok: true })
+        return
+      }
+      if (pathname.endsWith('/session-team/save')) {
+        const sessionId = String(body.sessionId ?? '')
+        if (!sessionId) throw new DomainError('BAD_REQUEST', '缺少 sessionId')
+        const previous = body.previous && typeof body.previous === 'object' ? body.previous : null
+        const draft = body.draft
+        if (!draft || typeof draft !== 'object' || Array.isArray(draft)) throw new DomainError('BAD_REQUEST', '缺少会话团队草稿')
+        if (body.promptConfirmed !== true) {
+          const plan = planPromptSync(previous, draft)
+          if (plan.action === 'regenerate') {
+            sendJson(response, 200, { ok: true, needsPromptSync: true, proposedPrompt: plan.prompt, promptMode: PROMPT_MODE.auto, changes: plan.changes, mode: 'generated' })
+            return
+          }
+          if (plan.action === 'merge') {
+            const agent = ctx.agents.get(sessionId)
+            if (!agent) {
+              throw new DomainError('PROMPT_SYNC_FAILED', '当前会话没有在线主代理，无法用模型同步提示词。可以手动修改提示词，或一键按新编排重新生成。', { canRegenerate: true, changes: plan.changes })
+            }
+            try {
+              const result = await mergePromptWithModel(ctx, agent, plan, AbortSignal.timeout(90_000))
+              sendJson(response, 200, { ok: true, needsPromptSync: true, proposedPrompt: result.prompt, promptMode: PROMPT_MODE.manual, changes: plan.changes, mode: 'llm' })
+            } catch (error) {
+              const code = error?.code === 'PROMPT_SYNC_UNSAFE' ? 'PROMPT_SYNC_UNSAFE' : 'PROMPT_SYNC_FAILED'
+              throw new DomainError(code, `提示词未能自动同步：${errorText(error)}。请手动修改提示词，或一键按新编排重新生成。`, { canRegenerate: true, changes: plan.changes })
+            }
+            return
+          }
+        }
+        const normalized = normalizePreset(draft)
+        sendJson(response, 200, await sessionTeam.saveDraft(sessionId, normalized, { expectedUpdatedAt: body.expectedUpdatedAt }))
+        return
+      }
+      if (pathname.endsWith('/session-team/sync-preview')) {
+        const sessionId = String(body.sessionId ?? '')
+        if (!sessionId) throw new DomainError('BAD_REQUEST', '缺少 sessionId')
+        sendJson(response, 200, await sessionTeam.previewSync(sessionId, { regenerate: body.regenerate === true }))
+        return
+      }
+      if (pathname.endsWith('/session-team/sync-confirm')) {
+        const sessionId = String(body.sessionId ?? '')
+        if (!sessionId) throw new DomainError('BAD_REQUEST', '缺少 sessionId')
+        sendJson(response, 200, await sessionTeam.confirmSync(sessionId, body))
+        return
+      }
+      if (pathname.endsWith('/session-team/freeze')) {
+        const sessionId = String(body.sessionId ?? '')
+        if (!sessionId) throw new DomainError('BAD_REQUEST', '缺少 sessionId')
+        sendJson(response, 200, await sessionTeam.freeze(sessionId, {
+          expectedPresetRevision: Number.isSafeInteger(body.expectedPresetRevision) ? body.expectedPresetRevision : undefined,
+          force: body.force === true,
+        }))
+        return
+      }
+      if (pathname.endsWith('/session-team/save-as')) {
+        const sessionId = String(body.sessionId ?? '')
+        if (!sessionId) throw new DomainError('BAD_REQUEST', '缺少 sessionId')
+        sendJson(response, 200, await sessionTeam.saveAs(sessionId, { name: body.name }))
+        return
+      }
+      if (pathname.endsWith('/settings')) {
+        const sessionId = String(body.sessionId ?? '')
+        if (typeof body.autoFollowSessionTeam !== 'boolean') throw new DomainError('BAD_REQUEST', '缺少 autoFollowSessionTeam 布尔值')
+        const settings = store.setSettings({ autoFollowSessionTeam: body.autoFollowSessionTeam })
+        if (settings.autoFollowSessionTeam && sessionId) {
+          try { await sessionTeam.syncSession(sessionId) } catch (error) { log(ctx, 'warn', '[team-orchestrator] settings session-team sync:', errorText(error)) }
+        }
+        const active = sessionId ? store.getBinding(sessionId) ?? null : null
+        sendJson(response, 200, {
+          ok: true,
+          settings,
+          active,
+          runtime: sessionId ? await runtime.runtimeView(sessionId) : null,
+          sessionTeam: sessionId ? await sessionTeam.sessionState(sessionId) : null,
+        })
         return
       }
       if (pathname.endsWith('/save')) {
@@ -985,6 +1131,12 @@ export function apply(ctx) {
     })
     const onSessionEvent = ctx.on('session/event', (session, event) => {
       try { runtime.handleSessionEvent(session, event) } catch (error) { log(ctx, 'warn', '[team-orchestrator] session/event handler:', errorText(error)) }
+      try {
+        if (event?.type === 'subagent/catalog') void sessionTeam.handleCatalogEvent(session, event)
+        else if (event?.type === 'turn/start') void sessionTeam.handleSessionActivity(session, event)
+      } catch (error) {
+        log(ctx, 'warn', '[team-orchestrator] session/event session-team handler:', errorText(error))
+      }
     }, { global: true })
     const onCreated = ctx.on('agent/created', async ({ agent, source, signal }) => {
       try {
@@ -1022,7 +1174,10 @@ export function apply(ctx) {
         handler: handle,
       }))
     }
-    for (const suffix of ['/models', '/presets', '/state', '/inbox', '/ui/ack', '/save', '/prompt/generate', '/duplicate', '/delete', '/apply', '/override']) {
+    for (const suffix of [
+      '/models', '/presets', '/state', '/inbox', '/ui/ack', '/save', '/prompt/generate', '/duplicate', '/delete', '/apply', '/override',
+      '/settings', '/session-team/save', '/session-team/sync-preview', '/session-team/sync-confirm', '/session-team/freeze', '/session-team/save-as',
+    ]) {
       route(suffix)
     }
     return () => {

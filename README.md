@@ -93,6 +93,19 @@
   - 保存当前生效的预设时，若内容有变化会提示「重新应用到当前会话」；任务运行中会提示稍后再应用。
 - 侧栏活动会话行：显示主控与各成员当前模型、状态（首选/自动降级/已固定）、固定/恢复按钮；显示「兜底链已用尽」等运行错误。
 - 成员创建状态与运行状态分开标注：**未创建**（父会话 `subagentCatalog` 无记录且当前无 live agent）、**已创建·空闲**（有持久创建记录但子代理已结算/释放）、**已创建·待命**（子代理 live 但当前未在跑）、**运行中**（live agent 正在跑）。「已创建」从父会话持久的 `subagent/catalog` 投影读取（`ctx.subagents.listDescendants`），因此后台子代理结算后不会被误标成「未创建」；读取失败时降级为只看 live agent，不显示误导性的「未创建」。
+- **会话团队实时跟随**（会话级，不改全局预设）：
+  - 主会话每次创建可继续（`continuable`）的原生子代理都会写入 `subagent/catalog`。插件在父会话收到该事件时立刻将其识别为「会话新增成员」，同时用 `listDescendants` 补偿插件重载/旧会话的已有子代理。面板通过既有 1 秒 `/inbox` 轮询显示结果。
+  - 基线：只纳入**本会话首次绑定团队之后**创建的直属 continuable 子代理；已有绑定缺少该时间时，从会话日志第一次出现团队提示词的 runtime-context 推断（推断不到则不设基线）。一次性（one-shot）子代理、外部条目、非直属子代理不纳入。
+  - 新成员初始字段：派发名沿用实际 `name`；显示名取 `label` 冒号前的角色名（没有则用派发名）；职责取完整 `label`；归入自动创建的「会话新增」分组；模型链取该子代理最后实际使用的模型（live agent 优先，其次子会话的 `model/selection` / `request/header`；读不到则继承主控）。后续自动同步不会覆盖你手动编辑过的字段。
+  - **全局开关【会话内自动显示会话实时编组】**（默认关闭，所有会话共用，持久化在插件状态 `settings.autoFollowSessionTeam`）：
+    - 关：新成员先不写入会话团队；卡片顶部显示提示条「检测到会话编组变化：新增 …」。点击「查看并同步」后展示成员变化与提示词差异，确认后才写入会话绑定与提示词。
+    - 开：事件到达即自动加入会话团队并同步提示词，不弹确认。`auto` 提示词按新编组重新生成；`manual` 提示词在后台走现有模型合并，成功即写入，失败/合并不安全时保留原提示词并转提示条（可点「按新编组重新生成并同步」）。打开开关时会立即处理已有待确认变化。
+  - **换用不同预设**：之前的会话内额外子代理转为「仅确认」待处理（`confirmExtrasBefore`），不会自动加入新团队；重新应用同一预设则保留会话新增成员并重新同步提示词。手动移出的自动成员会被记为忽略；若该子代理再次运行（子会话 `turn/start`），重新进入检测流程（开关开→自动加回；开关关→提示条待确认）。
+  - **编辑会话团队**：当前会话卡片提供「编辑会话团队」，复用脑图/提示词编辑器；原预设成员与会话新增成员都可在会话范围编辑（名称/职责/分组/模型链、增删成员、提示词），保存只写入该会话绑定，不影响全局预设；保存即更新会话绑定与路由策略，不强制中断正在运行的成员。保存时若绑定已被自动同步改动会返回 `STALE_SESSION_TEAM`，需刷新后重试。
+  - **固化 / 另存**：卡片提供「固化回预设」与「另存为新预设」。
+    - 固化回预设：把整套会话团队（名称/描述/分组/成员与模型链/主控兜底/提示词）写回当前绑定的预设并生成新 revision，随后会话绑定刷新到新 revision。若全局预设比会话快照新（`PRESET_CONFLICT`）或面板读取后又有更新（`PRESET_CHANGED`），先弹冲突提示，让你选择「用会话版本覆盖」或「另存为新预设」；预设已删除（`PRESET_DELETED`）时只能另存。
+    - 另存为新预设：默认名称「<原预设名>（会话版）」，用当前会话团队创建 revision 1 的新预设，并把当前会话切换到新预设（原预设不变）。提示词仍待同步时（`promptPending`）两个操作都会先被阻止。
+  - 会话绑定里与团队跟随相关的字段：`sessionTeamSince`、`confirmExtrasBefore`、`sessionAdded`、`ignoredSessionMembers`、`promptPending / promptPendingBase / promptPendingError`、`updatedAt`；绑定成员快照现在也带 `role / deliverables / boundaries`，供会话级编辑、提示词重生成与固化使用（旧绑定首次访问时会从对应预设补齐这些字段）。
 
 ### 5. 模型侧工具（供主控调用）
 
@@ -161,7 +174,7 @@
 ## 数据与存储
 
 - 状态文件：`$DSH_HOME/data/team-orchestrator/state.json`（未设置 `DSH_HOME` 时为 `~/.dsh/data/team-orchestrator/state.json`），原子写（临时文件 + 重命名）。
-- 内容：`schemaVersion`、全局 `presets`（含提示词、修订号、时间戳）、每会话 `bindings`（预设在应用时的完整快照 + 修订号 + `activatedAt`）。
+- 内容：`schemaVersion`、全局 `presets`（含提示词、修订号、时间戳）、每会话 `bindings`（预设在应用时的完整快照 + 修订号 + `activatedAt` + 会话团队跟随字段），以及全局 `settings`（当前只有 `autoFollowSessionTeam`）。
 - 会话绑定是快照：库中删除预设后，已激活会话仍可继续用旧快照（标记 `presetDeleted`），重新应用其他预设即可替换。
 - 运行期状态（固定、当前兜底位置、恢复标记、已耗尽）保存在宿主内存中：插件重载或 DSH 重启后清空；预设库、绑定与团队提示词仍在。
 - 每个会话只保存一个生效绑定；删除预设不会删除其他会话的绑定。
@@ -173,6 +186,7 @@ index.js               宿主入口：工具、/team-new、/team-use、/team-edi
 lib/
   model.js             预设校验/归一化、dispatchName、提示词生成、提示词相关差异、绑定快照
   store.js             全局状态 JSON、预设 CRUD、绑定
+  session-team.js      会话团队跟随：catalog 事件/补同步、新成员物化、提示词同步与后台合并、会话级编辑、固化/另存
   prompt-sync.js       提示词同步计划、读改写合并提示词与结果解析
   fallback.js          容量失败分类、错误归一化、链去重、成员策略
   catalog.js           可用模型/思考强度清单（ctx.llm）与校验
@@ -191,7 +205,7 @@ research/              开发期间对 DSH 0.4.0-rc.1 源码/运行时的调研�
 ```
 
 宿主 HTTP 路由（同源、受 DSH 认证保护，均由右栏客户端调用）：
-`GET /plugins/dsh-team-orchestrator/{models,presets,state,inbox}`；`POST /plugins/dsh-team-orchestrator/{save,prompt/generate,duplicate,delete,apply,override,ui/ack}`。
+`GET /plugins/dsh-team-orchestrator/{models,presets,state,inbox}`；`POST /plugins/dsh-team-orchestrator/{save,prompt/generate,duplicate,delete,apply,override,ui/ack,settings,session-team/save,session-team/sync-preview,session-team/sync-confirm,session-team/freeze,session-team/save-as}`。`/state` 与 `/inbox` 额外返回 `sessionTeam`（开关状态、待确认成员、提示词待同步状态、未固化标记、预设/会话修订号）。
 
 ## 发版（GitHub Release → 自动同步 npm）
 
@@ -219,12 +233,14 @@ node tests/run.mjs
 
 - `node tests/run.mjs`：纯逻辑测试 26 项（model 10 + prompt-sync 6 + fallback 6 + tool-input 4）。
 - 本机工作区 `.ui-test-tools/` 另有开发期验证脚本（不在本仓库内、不随插件分发）：
-  - `host-test.mjs`：用真实 `index.js` + 模拟 DSH 服务与原生事件（`subagent/start`、`agent/error`、`agent/inbox/claimed`、`agent/inbox/discarded`、`session/event`）的宿主集成测试，94 项断言，覆盖保存/合并、应用/Team 模式、独立与继承成员路由、主控与成员兜底、固定/恢复、耗尽、取消回滚、切换团队、下一请求复位、空闲阻断、意图队列与确认，`/presets` 列表与 `/team-use` 名称含空格/括号、`使用` 开头名称、id、无任务等解析场景，团队提示词走运行上下文（不注册 system-prompt section、主会话取当前快照、子代理为空），以及三级协议（help 索引、三个 topic 各自返回、未知 topic 拒绝、工具 schema 短指针）、`/team-edit` 门禁与校验（缺需求、无请求/预设不匹配拒绝、过期 revision/哈希拒绝、`PROMPT_REQUIRED`、配置变但提示词未变拒绝、仅模型链变更允许、合法修改只开草稿不落库、`/save` 后 revision 递增且 `promptMode` 为 manual）。
-  - `test-ui.mjs`：用 Playwright + React 挂载真实 `lib/client.js`、模拟右栏服务、`commandUi`/`sessions`/`conversation` 与宿主接口的浏览器冒烟测试，覆盖首页、脑图、成员编辑、模型选择、提示词差异确认、应用与重新应用、自动打开草稿，`/team-use` 与 `/team-edit` 的 popupSelect 装饰（选项来源、当前生效徽标、选中后写回 `/team-use <预设名> ` / `/team-edit <预设名> ` 草稿、空库与读取失败），以及模型修改草稿（自动打开编辑页、显示「未保存」与模型修改提示、保存按钮可用、保存前预设库不变、点击保存后更新并递增 revision）；成员状态徽标（未创建 / 已创建·空闲 / 已创建·待命 / 运行中）与 live→结算的轮询更新也在其中覆盖；通过时无页面/控制台错误。截图见 `.ui-test-tools/screenshots/`。
+  - `host-test.mjs`：用真实 `index.js` + 模拟 DSH 服务与原生事件（`subagent/start`、`agent/error`、`agent/inbox/claimed`、`agent/inbox/discarded`、`session/event`）的宿主集成测试，133 项断言，覆盖保存/合并、应用/Team 模式、独立与继承成员路由、主控与成员兜底、固定/恢复、耗尽、取消回滚、切换团队、下一请求复位、空闲阻断、意图队列与确认，`/presets` 列表与 `/team-use` 名称含空格/括号、`使用` 开头名称、id、无任务等解析场景，团队提示词走运行上下文（不注册 system-prompt section、主会话取当前快照、子代理为空），三级协议（help 索引、三个 topic 各自返回、未知 topic 拒绝、工具 schema 短指针）、`/team-edit` 门禁与校验（缺需求、无请求/预设不匹配拒绝、过期 revision/哈希拒绝、`PROMPT_REQUIRED`、配置变但提示词未变拒绝、仅模型链变更允许、合法修改只开草稿不落库、`/save` 后 revision 递增且 `promptMode` 为 manual），以及会话团队跟随（基线/旧的忽略、continuable 过滤、开关开/关、事件驱动自动加入与提示词重生成、子会话模型读取、待确认差异预览与确认、会话内编辑不改全局预设、过期保存拒绝、手动提示词后台合并及失败回退/重新生成、移出后再次活动自动加回、固化与 `PRESET_CHANGED`/`PRESET_CONFLICT` 覆盖、另存并切换、换预设仅确认、同预设重应用保留会话成员）。
+  - `test-ui.mjs`：用 Playwright + React 挂载真实 `lib/client.js`、模拟右栏服务、`commandUi`/`sessions`/`conversation` 与宿主接口的浏览器冒烟测试，覆盖首页、脑图、成员编辑、模型选择、提示词差异确认、应用与重新应用、自动打开草稿，`/team-use` 与 `/team-edit` 的 popupSelect 装饰（选项来源、当前生效徽标、选中后写回 `/team-use <预设名> ` / `/team-edit <预设名> ` 草稿、空库与读取失败），以及模型修改草稿（自动打开编辑页、显示「未保存」与模型修改提示、保存按钮可用、保存前预设库不变、点击保存后更新并递增 revision）；成员状态徽标（未创建 / 已创建·空闲 / 已创建·待命 / 运行中）与 live→结算的轮询更新也在其中覆盖；会话团队跟随部分覆盖：待确认提示条、差异确认弹窗、全局开关、编辑会话团队（自动新增成员节点可编辑、保存只改会话）、固化回预设、全局预设更新后的冲突覆盖、另存为新预设与切换绑定、后台提示词合并失败后的提示条与重新生成兜底；通过时无页面/控制台错误。截图见 `.ui-test-tools/screenshots/`。
 
 ### 验证状态（如实）
 
-- 已通过：纯逻辑测试 26/26；宿主集成 100/100（模拟 DSH 服务，非真实模型调用；含 `subagentCatalog` 创建记录与 live 状态分离、catalog 读取失败的降级）；浏览器冒烟通过（含成员状态徽标与 live→结算的轮询更新、`/team-edit` 选择器与修改草稿保存流程）。
+- 已通过：纯逻辑测试 26/26；宿主集成 133/133（模拟 DSH 服务，非真实模型调用；含 `subagentCatalog` 创建记录与 live 状态分离、catalog 读取失败的降级、会话团队跟随的 33 项新断言）；浏览器冒烟通过（含成员状态徽标、`/team-edit` 选择器与修改草稿保存流程，以及会话团队跟随的提示条/差异确认/开关/编辑/固化/另存/提示词失败兜底流程）。
+- 会话团队跟随曾用**真实会话数据副本**离线核对：旧绑定迁移、首次绑定时间推断（`2026-12-30 13:09:14`）、member-4 / member-2b 的 pending 识别、从子会话读取模型（`workbuddy/kimi-k3.2-flash · high`）与提示词差异均符合预期；核对用的是 `state.json` 副本，未改动真实状态文件。
+- 会话团队跟随的**真实页面交互尚未在本会话中逐项点击验证**：界面行为由挂载真实 `lib/client.js` 的浏览器冒烟覆盖；`sessionQuery` 读取子会话日志、事件驱动自动写入与真实模型合并需在用户打开目标会话面板后实测确认。
 - 已实测：插件在当前桌面 profile 中加载为 active；`team_orchestrator list_presets` 在真实会话可用；右栏 slot 类型已注册（`sidebar.right.pane.tab` 的 `dsh-team-orchestrator/panel`）。
 - `/team-use` 与 `/team-edit` 弹窗：客户端装饰的 `popupSelect` 规格、选项拉取与草稿回填在本地模拟的 `commandUi`/`sessions`/`conversation` 环境中验证通过；**原生弹窗在真实 DSH 页面中的实际交互（以及真实输入框 `setDraft` 的时序）需以页面实测为准**。
 - **`/team-edit` 的真实端到端流程未在本会话的真实页面里实际点击验证**：命令解析、宿主 followup、门禁与校验、`/save` 落盘由宿主集成测试覆盖；右侧打开修改草稿与保存由挂载真实客户端 bundle 的浏览器冒烟覆盖；真实模型在一次 `/team-edit` 请求里调用 `open_modify_draft` 的完整链路建议首次在可牺牲的预设上试一次。

@@ -92,12 +92,36 @@ export interface SessionInfo {
   hasAgent?: boolean
 }
 
+export interface PendingSessionMember {
+  name: string
+  dispatchName: string
+  label: string
+  role?: string
+  childId?: string
+  createdAt?: number | null
+  confirmOnly?: boolean
+}
+
+export interface SessionTeamInfo {
+  autoFollow: boolean
+  pending: PendingSessionMember[]
+  promptPending: boolean
+  promptSyncing?: boolean
+  promptPendingError?: string | null
+  dirty: boolean
+  presetDeleted?: boolean
+  presetRevision?: number | null
+  sessionRevision?: number | null
+  confirmExtrasBefore?: number
+}
+
 export interface StateResponse {
   ok: boolean
   sessionId: string
   presets?: Preset[]
   active?: any | null
   runtime?: RuntimeView | null
+  sessionTeam?: SessionTeamInfo | null
   session?: SessionInfo
   error?: string
   code?: string
@@ -118,6 +142,8 @@ export interface LiveInfo {
   session: SessionInfo | null
   /** Compact active binding from the 1s `/inbox` poll (no full prompt). */
   active?: any | null
+  /** Session-team follow state from the 1s `/inbox` poll. */
+  sessionTeam?: SessionTeamInfo | null
 }
 
 export type SelectedNode =
@@ -136,6 +162,10 @@ export interface EditorState {
   focusName?: boolean
   /** `model-edit` = an unsaved /team-edit draft produced by the model. */
   origin?: 'model-edit'
+  /** `session` = editing the current Session's team binding only (never the global preset). */
+  scope?: 'preset' | 'session'
+  /** Binding token when the Session editor was opened; rejects stale saves. */
+  sessionUpdatedAt?: number
 }
 
 export interface Intent {

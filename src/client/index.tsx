@@ -77,6 +77,7 @@ export function apply(ctx: any) {
             runtime: data.runtime ?? null,
             session: data.session ?? null,
             ...(Object.prototype.hasOwnProperty.call(data, 'active') ? { active: data.active ?? null } : {}),
+            ...(Object.prototype.hasOwnProperty.call(data, 'sessionTeam') ? { sessionTeam: data.sessionTeam ?? null } : {}),
           })
           for (const request of Array.isArray(data.requests) ? data.requests : []) {
             if (!request?.id || seen.has(request.id)) continue

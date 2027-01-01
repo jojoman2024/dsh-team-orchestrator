@@ -122,3 +122,33 @@ export function overrideModel(
 ): Promise<any> {
   return apiPost('/override', { sessionId, nodeKey, action, model })
 }
+
+export function saveSessionTeam(payload: {
+  sessionId: string
+  previous: Preset | null
+  draft: Preset
+  promptConfirmed?: boolean
+  expectedUpdatedAt?: number
+}): Promise<any> {
+  return apiPost('/session-team/save', payload)
+}
+
+export function previewSessionTeamSync(sessionId: string, regenerate = false): Promise<any> {
+  return apiPost('/session-team/sync-preview', { sessionId, regenerate })
+}
+
+export function confirmSessionTeamSync(payload: any): Promise<any> {
+  return apiPost('/session-team/sync-confirm', payload)
+}
+
+export function freezeSessionTeam(payload: { sessionId: string; expectedPresetRevision?: number; force?: boolean }): Promise<any> {
+  return apiPost('/session-team/freeze', payload)
+}
+
+export function saveSessionTeamAs(payload: { sessionId: string; name: string }): Promise<any> {
+  return apiPost('/session-team/save-as', payload)
+}
+
+export function setTeamSettings(payload: { sessionId: string; autoFollowSessionTeam: boolean }): Promise<any> {
+  return apiPost('/settings', payload)
+}
